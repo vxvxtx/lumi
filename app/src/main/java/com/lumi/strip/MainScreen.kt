@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private val swatches = listOf(
+private val defaultSwatches = listOf(
     Rgb(255, 147, 41),   // тепле світло
     Rgb(255, 197, 143),  // м'яке
     Rgb(255, 255, 255),  // біле
@@ -75,6 +75,9 @@ fun MainScreen(
     val st = ui.state
     var showFx by remember { mutableStateOf(false) }
     var showPal by remember { mutableStateOf(false) }
+    var swatches by remember { mutableStateOf(vm.loadSwatches(defaultSwatches)) }
+    var editSwatch by remember { mutableStateOf(-1) }
+    var colorBefore by remember { mutableStateOf(st.color) }
 
     Column(
         Modifier
@@ -197,7 +200,7 @@ fun MainScreen(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                swatches.forEach { c ->
+                swatches.forEachIndexed { i, c ->
                     val selected = st.fx == 0 && c == st.color
                     Box(
                         Modifier
@@ -205,7 +208,11 @@ fun MainScreen(
                             .clip(CircleShape)
                             .background(rgbToColor(c))
                             .border(if (selected) 3.dp else 1.dp, if (selected) LInk else LLine, CircleShape)
-                            .clickable { vm.setColor(c) }
+                            .clickable {
+                                colorBefore = st.color
+                                editSwatch = i
+                                vm.setColor(c)
+                            }
                     )
                 }
             }
@@ -321,6 +328,24 @@ fun MainScreen(
         }
 
         Spacer(Modifier.height(32.dp).navigationBarsPadding())
+    }
+
+    if (editSwatch in swatches.indices) {
+        val idx = editSwatch
+        ColorWheelSheet(
+            initial = swatches[idx],
+            accent = accent,
+            onLive = { c, final -> vm.setColor(c, final) },
+            onDone = { c ->
+                swatches = swatches.toMutableList().also { it[idx] = c }
+                vm.saveSwatches(swatches)
+                editSwatch = -1
+            },
+            onCancel = {
+                vm.setColor(colorBefore)
+                editSwatch = -1
+            },
+        )
     }
 
     if (showFx) {

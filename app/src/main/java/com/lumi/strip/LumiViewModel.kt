@@ -372,6 +372,20 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         send(JSONObject().put("on", true).put("bri", b), key = "bri", delayMs = if (final) 0L else 70L)
     }
 
+    fun loadSwatches(defaults: List<Rgb>): List<Rgb> {
+        val parsed = prefs.swatchCsv.split(",").mapNotNull {
+            runCatching {
+                val x = it.trim().toInt(16)
+                Rgb((x shr 16) and 255, (x shr 8) and 255, x and 255)
+            }.getOrNull()
+        }
+        return if (parsed.size == defaults.size) parsed else defaults
+    }
+
+    fun saveSwatches(list: List<Rgb>) {
+        prefs.swatchCsv = list.joinToString(",") { "%02x%02x%02x".format(it.r, it.g, it.b) }
+    }
+
     fun commitBrightness() = setBrightness(_ui.value.state.bri, final = true)
 
     /** Вибір кольору = суцільний колір (ефект Solid, палітра за замовчуванням). */

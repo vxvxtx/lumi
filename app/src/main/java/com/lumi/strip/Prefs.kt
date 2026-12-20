@@ -11,6 +11,13 @@ class Prefs(ctx: Context) {
             sp.edit().putString("host", v).apply()
         }
 
+    /** Швидкі кольори користувача: hex через кому; порожньо = стандартні. */
+    var swatchCsv: String
+        get() = sp.getString("swatches", "") ?: ""
+        set(v) {
+            sp.edit().putString("swatches", v).apply()
+        }
+
     var name: String
         get() = sp.getString("name", "") ?: ""
         set(v) {
