@@ -164,6 +164,7 @@ fun LumiTextField(
     placeholder: String,
     modifier: Modifier = Modifier,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
 ) {
     TextField(
         value = value,
@@ -173,6 +174,7 @@ fun LumiTextField(
         shape = RoundedCornerShape(14.dp),
         colors = lumiFieldColors(accent),
         keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation,
         modifier = modifier,
     )
 }

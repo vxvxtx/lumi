@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,9 +26,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -40,6 +46,9 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     var confirmReboot by remember { mutableStateOf(false) }
+    var renameDialog by remember { mutableStateOf(false) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var tokenDialog by remember { mutableStateOf(false) }
     var repoText by remember(ui.repo) { mutableStateOf(ui.repo) }
 
     Column(
@@ -53,7 +62,7 @@ fun SettingsScreen(
 
         SectionTitle("Стрічка")
         LumiCard {
-            SettingRow("Назва", ui.info?.name ?: ui.deviceName.ifBlank { "—" })
+            SettingRow("Назва кімнати", ui.info?.name ?: ui.deviceName.ifBlank { "—" }, onClick = { renameDialog = true })
             SettingRow("Адреса", ui.host.ifBlank { "—" })
             SettingRow("Прошивка WLED", ui.info?.version ?: "—")
             SettingRow("Світлодіодів", ui.info?.ledCount?.toString() ?: "—")
@@ -61,6 +70,72 @@ fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton("Змінити пристрій") { onConnect() }
                 GhostButton("Перезавантажити") { confirmReboot = true }
+            }
+        }
+
+        SectionTitle("Захист")
+        LumiCard {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("PIN-код на вхід", color = LInk, fontSize = 15.sp)
+                    Text("Запитує код після виходу з додатка", color = LMuted, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = ui.hasPin,
+                    onCheckedChange = { on -> if (on) pinDialog = true else vm.setPin(null) },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = accent,
+                        checkedThumbColor = LBg,
+                        uncheckedTrackColor = LCard2,
+                        uncheckedThumbColor = LMuted,
+                        uncheckedBorderColor = LLine,
+                    ),
+                )
+            }
+            SettingRow(
+                "Токен GitHub",
+                if (ui.hasToken) "Збережено на цьому телефоні" else "Для оновлень із приватного репозиторію",
+                onClick = { tokenDialog = true },
+            )
+        }
+
+        SectionTitle("Оновлення")
+        LumiCard {
+            SettingRow("Версія", BuildConfig.VERSION_NAME)
+            if (ui.updateStatus.isNotBlank()) {
+                Text(ui.updateStatus, color = LMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+            }
+            if (ui.downloadProgress >= 0f) {
+                LinearProgressIndicator(
+                    progress = { ui.downloadProgress },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    color = accent,
+                    trackColor = LCard2,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(if (ui.updateChecking) "Перевіряю…" else "Перевірити") { vm.checkUpdate(manual = true) }
+                val upd = ui.update
+                if (upd != null) {
+                    PrimaryButton("Оновити до ${upd.version}", accent, enabled = ui.downloadProgress < 0f) {
+                        vm.downloadAndInstall()
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("Репозиторій GitHub", color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LumiTextField(
+                    value = repoText,
+                    onValueChange = { repoText = it },
+                    accent = accent,
+                    placeholder = "користувач/репозиторій",
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.setRepo(repoText) }) { Text("OK", color = accent) }
             }
         }
 
@@ -79,42 +154,6 @@ fun SettingsScreen(
             })
         }
 
-        SectionTitle("Оновлення додатка")
-        LumiCard {
-            SettingRow("Версія", BuildConfig.VERSION_NAME)
-            if (ui.updateStatus.isNotBlank()) {
-                Text(ui.updateStatus, color = LMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-            }
-            if (ui.downloadProgress >= 0f) {
-                LinearProgressIndicator(
-                    progress = { ui.downloadProgress },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    color = accent,
-                    trackColor = LCard2,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostButton(if (ui.updateChecking) "Перевіряю…" else "Перевірити") { vm.checkUpdate(manual = true) }
-                if (ui.update != null) {
-                    PrimaryButton("Оновити до ${ui.update.version}", accent, enabled = ui.downloadProgress < 0f) {
-                        vm.downloadAndInstall()
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("Репозиторій GitHub", color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                LumiTextField(
-                    value = repoText,
-                    onValueChange = { repoText = it },
-                    accent = accent,
-                    placeholder = "користувач/репозиторій",
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { vm.setRepo(repoText) }) { Text("OK", color = accent) }
-            }
-        }
-
         Spacer(Modifier.height(32.dp).navigationBarsPadding())
     }
 
@@ -129,6 +168,103 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmReboot = false }) { Text("Скасувати", color = LMuted) }
+            },
+        )
+    }
+
+    if (renameDialog) {
+        var name by remember { mutableStateOf(ui.deviceName) }
+        AlertDialog(
+            onDismissRequest = { renameDialog = false },
+            containerColor = LCard,
+            title = { Text("Назва кімнати", color = LInk) },
+            text = {
+                Column {
+                    Text("Наприклад: Спальня. Назва зберігається на самій стрічці, тож її побачать усі телефони.", color = LMuted, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LumiTextField(name, { name = it }, accent, "Спальня", Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.rename(name); renameDialog = false }) { Text("Зберегти", color = accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameDialog = false }) { Text("Скасувати", color = LMuted) }
+            },
+        )
+    }
+
+    if (pinDialog) {
+        var pin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pinDialog = false },
+            containerColor = LCard,
+            title = { Text("Новий PIN-код", color = LInk) },
+            text = {
+                Column {
+                    Text("4–6 цифр.", color = LMuted, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LumiTextField(
+                        value = pin,
+                        onValueChange = { s -> pin = s.filter { it.isDigit() }.take(6) },
+                        accent = accent,
+                        placeholder = "••••",
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (pin.length >= 4) {
+                        vm.setPin(pin)
+                        pinDialog = false
+                    }
+                }) { Text("Зберегти", color = if (pin.length >= 4) accent else LMuted) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pinDialog = false }) { Text("Скасувати", color = LMuted) }
+            },
+        )
+    }
+
+    if (tokenDialog) {
+        var token by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { tokenDialog = false },
+            containerColor = LCard,
+            title = { Text("Токен GitHub", color = LInk) },
+            text = {
+                Column {
+                    Text(
+                        "Fine-grained токен із доступом лише до цього репозиторію (Contents: read). Зберігається тільки на цьому телефоні.",
+                        color = LMuted, fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LumiTextField(
+                        value = token,
+                        onValueChange = { token = it.trim() },
+                        accent = accent,
+                        placeholder = if (ui.hasToken) "збережено, введи новий для заміни" else "github_pat_…",
+                        modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (token.isNotBlank()) vm.setToken(token)
+                    tokenDialog = false
+                }) { Text("Зберегти", color = accent) }
+            },
+            dismissButton = {
+                Row {
+                    if (ui.hasToken) {
+                        TextButton(onClick = { vm.setToken(""); tokenDialog = false }) { Text("Видалити", color = LBad) }
+                    }
+                    TextButton(onClick = { tokenDialog = false }) { Text("Скасувати", color = LMuted) }
+                }
             },
         )
     }

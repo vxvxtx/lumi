@@ -28,10 +28,20 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 vm.refresh()
                 while (true) {
-                    delay(3000)
+                    delay(vm.nextPollDelay())
                     vm.poll()
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground()
+    }
+
+    override fun onStop() {
+        vm.onBackground()
+        super.onStop()
     }
 }

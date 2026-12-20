@@ -30,6 +30,10 @@ fun LumiApp(vm: LumiViewModel) {
 
     LumiTheme(accent) {
         Surface(color = LBg, contentColor = LInk) {
+            if (ui.locked) {
+                LockScreen(accent) { vm.tryUnlock(it) }
+                return@Surface
+            }
             when (val s = screen) {
                 Screen.Main -> MainScreen(
                     ui = ui,

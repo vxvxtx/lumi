@@ -90,6 +90,12 @@ class WledClient(private val host: String) {
         request("/json/state", method = "POST", body = json.toString())
     }
 
+    /** Змінює назву пристрою (видно на всіх телефонах). */
+    fun setName(name: String) {
+        val cfg = JSONObject().put("id", JSONObject().put("name", name))
+        request("/json/cfg", method = "POST", body = cfg.toString())
+    }
+
     private fun namedList(arr: JSONArray): List<Named> =
         (0 until arr.length()).map { Named(it, arr.optString(it, "")) }
 

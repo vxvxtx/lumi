@@ -37,12 +37,22 @@ data class UiState(
     val updateStatus: String = "",
     val updateChecking: Boolean = false,
     val downloadProgress: Float = -1f,
+    val locked: Boolean = false,
+    val hasPin: Boolean = false,
+    val hasToken: Boolean = false,
 )
 
 class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val _ui = MutableStateFlow(
-        UiState(host = prefs.host, deviceName = prefs.name, repo = prefs.repo)
+        UiState(
+            host = prefs.host,
+            deviceName = prefs.name,
+            repo = prefs.repo,
+            locked = prefs.pinHash.isNotEmpty(),
+            hasPin = prefs.pinHash.isNotEmpty(),
+            hasToken = prefs.token.isNotEmpty(),
+        )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
@@ -50,6 +60,8 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private val jobs = HashMap<String, Job>()
     private var nsd: NsdFinder? = null
     private var scanJob: Job? = null
+    private var backgroundAt = 0L
+    private var failures = 0
 
     init {
         if (prefs.host.isNotEmpty()) refresh(full = true)
@@ -78,8 +90,10 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
                         val fx = runCatching { c.getEffects() }.getOrNull()
                         val pal = runCatching { c.getPalettes() }.getOrNull()
                         val ps = runCatching { c.getPresets() }.getOrNull()
+                        if (info != null && info.name.isNotBlank()) prefs.name = info.name
                         _ui.update {
                             it.copy(
+                                deviceName = if (info != null && info.name.isNotBlank()) info.name else it.deviceName,
                                 info = info ?: it.info,
                                 effects = fx ?: it.effects,
                                 palettes = pal ?: it.palettes,
@@ -103,14 +117,67 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val st = withContext(Dispatchers.IO) { WledClient(host).getState() }
+                failures = 0
                 if (System.currentTimeMillis() - lastInteract >= 2500) {
                     _ui.update { it.copy(connected = true, state = st, timerEndsAt = endsAt(st)) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                failures++
                 _ui.update { it.copy(connected = false) }
             }
+        }
+    }
+
+    /**
+     * Пауза між опитуваннями. Кілька телефонів не мають перевантажувати ESP32:
+     * 5 с з випадковим зсувом, а при втраті зв'язку рідше.
+     */
+    fun nextPollDelay(): Long {
+        val base = if (failures >= 2) 12_000L else 5_000L
+        return base + (0..1500).random()
+    }
+
+    // ---------- захист і перейменування ----------
+
+    fun onBackground() {
+        backgroundAt = System.currentTimeMillis()
+    }
+
+    fun onForeground() {
+        val away = System.currentTimeMillis() - backgroundAt
+        if (backgroundAt > 0 && _ui.value.hasPin && away > 30_000) {
+            _ui.update { it.copy(locked = true) }
+        }
+    }
+
+    fun tryUnlock(pin: String): Boolean {
+        val ok = prefs.hashPin(pin) == prefs.pinHash
+        if (ok) _ui.update { it.copy(locked = false) }
+        return ok
+    }
+
+    /** null вимикає PIN. */
+    fun setPin(pin: String?) {
+        prefs.pinHash = if (pin == null) "" else prefs.hashPin(pin)
+        _ui.update { it.copy(hasPin = pin != null) }
+    }
+
+    fun setToken(t: String) {
+        prefs.token = t
+        prefs.lastUpdateCheck = 0L
+        _ui.update { it.copy(hasToken = t.isNotBlank(), update = null, updateStatus = "") }
+    }
+
+    fun rename(raw: String) {
+        val n = raw.trim().take(32)
+        val host = _ui.value.host
+        if (n.isEmpty() || host.isEmpty()) return
+        prefs.name = n
+        _ui.update { it.copy(deviceName = n, info = it.info?.copy(name = n)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { WledClient(host).setName(n) }
         }
     }
 
@@ -297,7 +364,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             val repo = _ui.value.repo
-            val res = withContext(Dispatchers.IO) { runCatching { Updater.fetchLatest(repo) } }
+            val res = withContext(Dispatchers.IO) { runCatching { Updater.fetchLatest(repo, prefs.token) } }
             res.onSuccess { r ->
                 prefs.lastUpdateCheck = now
                 val newer = Updater.isNewer(r.version, BuildConfig.VERSION_NAME) && r.apkUrl != null
@@ -326,14 +393,14 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun downloadAndInstall() {
         val r = _ui.value.update ?: return
-        val url = r.apkUrl ?: return
+        if (r.apkUrl == null) return
         if (_ui.value.downloadProgress >= 0f) return
         _ui.update { it.copy(downloadProgress = 0f, updateStatus = "Завантажую…") }
         viewModelScope.launch {
             val app = getApplication<Application>()
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    Updater.download(app, url) { p -> _ui.update { s -> s.copy(downloadProgress = p) } }
+                    Updater.download(app, r, prefs.token) { p -> _ui.update { s -> s.copy(downloadProgress = p) } }
                 }
             }
             res.onSuccess { f ->
