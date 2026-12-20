@@ -51,7 +51,7 @@ class WledClient(private val host: String) {
         }
     }
 
-    fun getState(): WledState = parseState(JSONObject(request("/json/state")))
+    fun getState(timeoutMs: Int = 3500): WledState = parseState(JSONObject(request("/json/state", timeoutMs = timeoutMs)))
 
     fun getInfo(timeoutMs: Int = 3500): WledInfo {
         val o = JSONObject(request("/json/info", timeoutMs = timeoutMs))
@@ -88,6 +88,12 @@ class WledClient(private val host: String) {
 
     fun post(json: JSONObject) {
         request("/json/state", method = "POST", body = json.toString())
+    }
+
+    fun getCfg(): JSONObject = JSONObject(request("/json/cfg", timeoutMs = 6000))
+
+    fun postCfg(cfg: JSONObject) {
+        request("/json/cfg", method = "POST", body = cfg.toString(), timeoutMs = 6000)
     }
 
     /** Змінює назву пристрою (видно на всіх телефонах). */

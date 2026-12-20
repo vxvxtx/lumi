@@ -40,6 +40,10 @@ data class UiState(
     val locked: Boolean = false,
     val hasPin: Boolean = false,
     val hasToken: Boolean = false,
+    val remote: Boolean = false,
+    val mqttStatus: String = "",
+    val mqttInfo: String = "",
+    val mqttBusy: Boolean = false,
 )
 
 class LumiViewModel(app: Application) : AndroidViewModel(app) {
@@ -52,6 +56,9 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             locked = prefs.pinHash.isNotEmpty(),
             hasPin = prefs.pinHash.isNotEmpty(),
             hasToken = prefs.token.isNotEmpty(),
+            effects = prefs.loadNamed("fx"),
+            palettes = prefs.loadNamed("pal"),
+            presets = prefs.loadNamed("ps"),
         )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -62,9 +69,10 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private var scanJob: Job? = null
     private var backgroundAt = 0L
     private var failures = 0
+    private var mqtt: MqttLink? = null
 
     init {
-        if (prefs.host.isNotEmpty()) refresh(full = true)
+        if (prefs.host.isNotEmpty()) refresh(full = true) else if (prefs.mqttCfg().ready) enterRemote()
         checkUpdate(manual = false)
     }
 
@@ -83,6 +91,8 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val c = WledClient(host)
                 val st = withContext(Dispatchers.IO) { c.getState() }
+                failures = 0
+                if (_ui.value.remote) leaveRemote()
                 _ui.update { it.copy(connected = true, state = st, timerEndsAt = endsAt(st)) }
                 if (full || _ui.value.effects.isEmpty()) {
                     withContext(Dispatchers.IO) {
@@ -91,6 +101,9 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
                         val pal = runCatching { c.getPalettes() }.getOrNull()
                         val ps = runCatching { c.getPresets() }.getOrNull()
                         if (info != null && info.name.isNotBlank()) prefs.name = info.name
+                        if (!fx.isNullOrEmpty()) prefs.saveNamed("fx", fx)
+                        if (!pal.isNullOrEmpty()) prefs.saveNamed("pal", pal)
+                        if (ps != null) prefs.saveNamed("ps", ps)
                         _ui.update {
                             it.copy(
                                 deviceName = if (info != null && info.name.isNotBlank()) info.name else it.deviceName,
@@ -105,8 +118,15 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(connected = false) }
+                onLocalFailure()
             }
+        }
+    }
+
+    private fun onLocalFailure() {
+        failures++
+        if (!_ui.value.remote) {
+            if (failures >= 2 && prefs.mqttCfg().ready) enterRemote() else _ui.update { it.copy(connected = false) }
         }
     }
 
@@ -116,16 +136,17 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         if (host.isEmpty()) return
         viewModelScope.launch {
             try {
-                val st = withContext(Dispatchers.IO) { WledClient(host).getState() }
+                val timeout = if (_ui.value.remote) 1500 else 3500
+                val st = withContext(Dispatchers.IO) { WledClient(host).getState(timeout) }
                 failures = 0
+                if (_ui.value.remote) leaveRemote()
                 if (System.currentTimeMillis() - lastInteract >= 2500) {
                     _ui.update { it.copy(connected = true, state = st, timerEndsAt = endsAt(st)) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failures++
-                _ui.update { it.copy(connected = false) }
+                onLocalFailure()
             }
         }
     }
@@ -184,10 +205,15 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private fun send(json: JSONObject, key: String? = null, delayMs: Long = 0L) {
         lastInteract = System.currentTimeMillis()
         val host = _ui.value.host
-        if (host.isEmpty()) return
+        val remote = _ui.value.remote
+        if (host.isEmpty() && !remote) return
         if (key != null) jobs[key]?.cancel()
         val job = viewModelScope.launch(Dispatchers.IO) {
             if (delayMs > 0) delay(delayMs)
+            if (remote) {
+                mqtt?.publish(json.toString())
+                return@launch
+            }
             try {
                 WledClient(host).post(json)
                 _ui.update { it.copy(connected = true) }
@@ -208,6 +234,127 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun local(block: (WledState) -> WledState) {
         _ui.update { it.copy(state = block(it.state)) }
+    }
+
+    // ---------- віддалений режим (MQTT) ----------
+
+    fun mqttCfg(): MqttCfg = prefs.mqttCfg()
+
+    fun saveMqtt(cfg: MqttCfg) {
+        prefs.mqttHost = cfg.host
+        prefs.mqttPort = cfg.port
+        prefs.mqttUser = cfg.user
+        prefs.mqttPass = cfg.pass
+        prefs.mqttTopic = cfg.topic
+        _ui.update { it.copy(mqttInfo = "Збережено на цьому телефоні") }
+        if (_ui.value.remote) {
+            leaveRemote()
+            enterRemote()
+        }
+    }
+
+    private fun enterRemote() {
+        val cfg = prefs.mqttCfg()
+        if (!cfg.ready || _ui.value.remote) return
+        _ui.update { it.copy(remote = true, mqttStatus = "підключаюсь…") }
+        val link = MqttLink(
+            onMessage = { t, p -> onMqtt(t, p) },
+            onStatus = { ok ->
+                _ui.update {
+                    it.copy(
+                        connected = ok || !it.remote,
+                        mqttStatus = if (ok) "підключено" else "немає зв'язку з брокером",
+                    )
+                }
+            },
+        )
+        mqtt = link
+        viewModelScope.launch(Dispatchers.IO) { link.connect(cfg) }
+    }
+
+    private fun leaveRemote() {
+        val l = mqtt
+        mqtt = null
+        _ui.update { it.copy(remote = false, mqttStatus = "") }
+        if (l != null) viewModelScope.launch(Dispatchers.IO) { l.close() }
+    }
+
+    private fun onMqtt(topic: String, payload: String) {
+        if (System.currentTimeMillis() - lastInteract < 2500) return
+        val t = prefs.mqttTopic
+        when (topic) {
+            "$t/g" -> payload.trim().toIntOrNull()?.let { b ->
+                _ui.update { s ->
+                    s.copy(connected = true, state = s.state.copy(on = b > 0, bri = if (b > 0) b else s.state.bri))
+                }
+            }
+
+            "$t/c" -> {
+                val hex = payload.trim().removePrefix("#")
+                val n = hex.takeLast(6).toIntOrNull(16)
+                if (n != null) {
+                    val c = Rgb((n shr 16) and 255, (n shr 8) and 255, n and 255)
+                    _ui.update { s -> s.copy(state = s.state.copy(color = c)) }
+                }
+            }
+
+            "$t/v" -> {
+                fun tag(name: String) = Regex("<$name>(\\d+)</$name>").find(payload)?.groupValues?.get(1)?.toIntOrNull()
+                val fx = tag("fx")
+                val sx = tag("sx")
+                val ix = tag("ix")
+                val fp = tag("fp")
+                _ui.update { s ->
+                    s.copy(
+                        state = s.state.copy(
+                            fx = fx ?: s.state.fx,
+                            speed = sx ?: s.state.speed,
+                            intensity = ix ?: s.state.intensity,
+                            pal = fp ?: s.state.pal,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /** Записує налаштування брокера на саму стрічку (потрібне пряме з'єднання) і перезавантажує її. */
+    fun pushMqttToStrip(cfg: MqttCfg) {
+        val host = _ui.value.host
+        if (host.isEmpty() || _ui.value.remote) {
+            _ui.update { it.copy(mqttInfo = "Для запису на стрічку під'єднайся до домашньої Wi-Fi мережі.") }
+            return
+        }
+        saveMqtt(cfg)
+        _ui.update { it.copy(mqttBusy = true, mqttInfo = "Записую на стрічку…") }
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                try {
+                    val c = WledClient(host)
+                    val m = JSONObject()
+                        .put("en", true)
+                        .put("broker", cfg.host)
+                        .put("port", cfg.port)
+                        .put("user", cfg.user)
+                        .put("psk", cfg.pass)
+                        .put("cid", "lumi-strip")
+                        .put("topics", JSONObject().put("device", cfg.topic).put("group", cfg.topic + "-all"))
+                    c.postCfg(JSONObject().put("if", JSONObject().put("mqtt", m)))
+                    val back = c.getCfg().optJSONObject("if")?.optJSONObject("mqtt")
+                    val ok = back != null && back.optString("broker") == cfg.host &&
+                        back.optJSONObject("topics")?.optString("device") == cfg.topic
+                    if (ok) {
+                        c.post(JSONObject().put("rb", true))
+                        "Готово: налаштування записані, стрічка перезавантажується (~20 с)."
+                    } else {
+                        "Стрічка не прийняла налаштування. Введи їх вручну у веб-панелі: Wi-Fi → Sync Interfaces → MQTT."
+                    }
+                } catch (e: Exception) {
+                    "Не вдалося записати: ${e.message ?: "помилка мережі"}"
+                }
+            }
+            _ui.update { it.copy(mqttBusy = false, mqttInfo = msg) }
+        }
     }
 
     // ---------- керування ----------
@@ -273,11 +420,20 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     fun startTimer(minutes: Int) {
         val nl = JSONObject().put("on", true).put("dur", minutes).put("mode", 1).put("tbri", 0)
         send(JSONObject().put("on", true).put("nl", nl))
+        val ends = System.currentTimeMillis() + minutes * 60_000L
         _ui.update {
             it.copy(
                 state = it.state.copy(on = true, nlOn = true, nlDurMin = minutes),
-                timerEndsAt = System.currentTimeMillis() + minutes * 60_000L,
+                timerEndsAt = ends,
             )
+        }
+        if (_ui.value.remote) {
+            viewModelScope.launch {
+                delay(minutes * 60_000L + 2000L)
+                _ui.update { s ->
+                    if (s.timerEndsAt == ends) s.copy(state = s.state.copy(nlOn = false, on = false), timerEndsAt = 0L) else s
+                }
+            }
         }
     }
 
@@ -422,6 +578,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        mqtt?.close()
         stopDiscovery()
         super.onCleared()
     }

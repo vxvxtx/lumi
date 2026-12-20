@@ -99,7 +99,7 @@ fun MainScreen(
                             ui.deviceName.isNotBlank() -> ui.deviceName
                             ui.host.isNotBlank() -> ui.host
                             else -> "не підключено"
-                        },
+                        } + if (ui.remote) " · віддалено" else "",
                         color = LMuted,
                         fontSize = 13.sp,
                     )

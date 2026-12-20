@@ -50,6 +50,13 @@ fun SettingsScreen(
     var pinDialog by remember { mutableStateOf(false) }
     var tokenDialog by remember { mutableStateOf(false) }
     var repoText by remember(ui.repo) { mutableStateOf(ui.repo) }
+    val initCfg = remember { vm.mqttCfg() }
+    var mHost by remember { mutableStateOf(initCfg.host) }
+    var mPort by remember { mutableStateOf(initCfg.port.toString()) }
+    var mUser by remember { mutableStateOf(initCfg.user) }
+    var mPass by remember { mutableStateOf(initCfg.pass) }
+    var mTopic by remember { mutableStateOf(initCfg.topic) }
+    fun currentCfg() = MqttCfg(mHost.trim(), mPort.toIntOrNull() ?: 1883, mUser.trim(), mPass, mTopic.trim().trim('/'))
 
     Column(
         Modifier
@@ -100,6 +107,45 @@ fun SettingsScreen(
                 if (ui.hasToken) "Збережено на цьому телефоні" else "Для оновлень із приватного репозиторію",
                 onClick = { tokenDialog = true },
             )
+        }
+
+        SectionTitle("Віддалений доступ")
+        LumiCard {
+            Text(
+                if (ui.remote) "Зараз: через інтернет (${ui.mqttStatus})" else "Зараз: напряму по Wi-Fi",
+                color = LInk, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp),
+            )
+            Text(
+                "Керуй стрічкою з мобільного інтернету через MQTT-брокер. Налаштування вводиш один раз, поки ти в домашній мережі. Пароль до брокера передається без шифрування, тому використовуй окремий токен.",
+                color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 10.dp),
+            )
+            LumiTextField(mHost, { mHost = it }, accent, "Брокер, наприклад mqtt.flespi.io", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LumiTextField(
+                    mPort, { mPort = it.filter { c -> c.isDigit() }.take(5) }, accent, "Порт", Modifier.weight(0.4f),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                LumiTextField(mTopic, { mTopic = it }, accent, "Топік", Modifier.weight(0.6f))
+            }
+            Spacer(Modifier.height(8.dp))
+            LumiTextField(mUser, { mUser = it }, accent, "Користувач або токен", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            LumiTextField(
+                mPass, { mPass = it }, accent, "Пароль (якщо є)", Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton("Зберегти") { vm.saveMqtt(currentCfg()) }
+                PrimaryButton(
+                    if (ui.mqttBusy) "Записую…" else "Записати на стрічку", accent,
+                    enabled = !ui.mqttBusy && currentCfg().ready,
+                ) { vm.pushMqttToStrip(currentCfg()) }
+            }
+            if (ui.mqttInfo.isNotBlank()) {
+                Text(ui.mqttInfo, color = LMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+            }
         }
 
         SectionTitle("Оновлення")

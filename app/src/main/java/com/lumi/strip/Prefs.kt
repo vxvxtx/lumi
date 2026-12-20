@@ -55,4 +55,49 @@ class Prefs(ctx: Context) {
         val d = java.security.MessageDigest.getInstance("SHA-256").digest((salt() + pin).toByteArray())
         return d.joinToString("") { "%02x".format(it) }
     }
+
+    var mqttHost: String
+        get() = sp.getString("mqttHost", "") ?: ""
+        set(v) { sp.edit().putString("mqttHost", v.trim()).apply() }
+
+    var mqttPort: Int
+        get() = sp.getInt("mqttPort", 1883)
+        set(v) { sp.edit().putInt("mqttPort", v).apply() }
+
+    var mqttUser: String
+        get() = sp.getString("mqttUser", "") ?: ""
+        set(v) { sp.edit().putString("mqttUser", v.trim()).apply() }
+
+    var mqttPass: String
+        get() = sp.getString("mqttPass", "") ?: ""
+        set(v) { sp.edit().putString("mqttPass", v).apply() }
+
+    var mqttTopic: String
+        get() {
+            var t = sp.getString("mqttTopic", null)
+            if (t.isNullOrBlank()) {
+                t = "lumi-" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+                sp.edit().putString("mqttTopic", t).apply()
+            }
+            return t
+        }
+        set(v) { sp.edit().putString("mqttTopic", v.trim().trim('/')).apply() }
+
+    fun mqttCfg() = MqttCfg(mqttHost, mqttPort, mqttUser, mqttPass, mqttTopic)
+
+    fun saveNamed(key: String, list: List<Named>) {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(org.json.JSONObject().put("i", it.id).put("n", it.name)) }
+        sp.edit().putString("cache_$key", arr.toString()).apply()
+    }
+
+    fun loadNamed(key: String): List<Named> {
+        val s = sp.getString("cache_$key", null) ?: return emptyList()
+        return try {
+            val arr = org.json.JSONArray(s)
+            (0 until arr.length()).map { Named(arr.getJSONObject(it).getInt("i"), arr.getJSONObject(it).getString("n")) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 }
