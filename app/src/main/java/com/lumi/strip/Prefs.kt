@@ -11,6 +11,13 @@ class Prefs(ctx: Context) {
             sp.edit().putString("host", v).apply()
         }
 
+    /** MAC-адреса стрічки: за нею Lumi знаходить її після зміни IP або мережі. */
+    var mac: String
+        get() = sp.getString("mac", "") ?: ""
+        set(v) {
+            sp.edit().putString("mac", v).apply()
+        }
+
     /** Швидкі кольори користувача: hex через кому; порожньо = стандартні. */
     var swatchCsv: String
         get() = sp.getString("swatches", "") ?: ""

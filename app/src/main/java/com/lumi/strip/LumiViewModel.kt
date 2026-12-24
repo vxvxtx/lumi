@@ -70,6 +70,8 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private var backgroundAt = 0L
     private var failures = 0
     private var mqtt: MqttLink? = null
+    private var rediscovering = false
+    private var lastRediscover = 0L
 
     init {
         if (prefs.host.isNotEmpty()) refresh(full = true) else if (prefs.mqttCfg().ready) enterRemote()
@@ -101,6 +103,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
                         val pal = runCatching { c.getPalettes() }.getOrNull()
                         val ps = runCatching { c.getPresets() }.getOrNull()
                         if (info != null && info.name.isNotBlank()) prefs.name = info.name
+                        if (info != null && info.mac.isNotBlank()) prefs.mac = info.mac
                         if (!fx.isNullOrEmpty()) prefs.saveNamed("fx", fx)
                         if (!pal.isNullOrEmpty()) prefs.saveNamed("pal", pal)
                         if (ps != null) prefs.saveNamed("ps", ps)
@@ -127,6 +130,34 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         failures++
         if (!_ui.value.remote) {
             if (failures >= 2 && prefs.mqttCfg().ready) enterRemote() else _ui.update { it.copy(connected = false) }
+        }
+        if (failures >= 2) rediscover()
+    }
+
+    /**
+     * Стрічка могла отримати іншу IP-адресу (DHCP) або опинитися в іншій Wi-Fi мережі.
+     * Шукаємо її за MAC і, якщо знайшли, тихо перемикаємося на нову адресу.
+     */
+    private fun rediscover() {
+        val now = System.currentTimeMillis()
+        if (rediscovering || now - lastRediscover < 45_000) return
+        if (prefs.host.isEmpty()) return
+        rediscovering = true
+        lastRediscover = now
+        viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    findStrip(getApplication<Application>(), prefs.mac, prefs.name)
+                }
+                if (found != null && found != _ui.value.host) {
+                    prefs.host = found
+                    failures = 0
+                    _ui.update { it.copy(host = found) }
+                    refresh(full = true)
+                }
+            } finally {
+                rediscovering = false
+            }
         }
     }
 
@@ -509,6 +540,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             }
             prefs.host = host
             prefs.name = info.name
+            if (info.mac.isNotBlank()) prefs.mac = info.mac
             _ui.update {
                 it.copy(host = host, deviceName = info.name, connecting = false, connected = true, info = info)
             }

@@ -2,6 +2,7 @@ package com.lumi.strip
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.Dispatchers
@@ -122,4 +123,47 @@ suspend fun scanSubnet(ctx: Context, onFound: (name: String, host: String) -> Un
             }
         }.awaitAll()
     }
+}
+
+/** Телефон зараз у Wi-Fi (а не на мобільному інтернеті). */
+fun onWifi(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val net = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(net) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+}
+
+/**
+ * Шукає свою стрічку в поточній Wi-Fi мережі: за MAC-адресою, а якщо її ще
+ * не збережено, за ім'ям пристрою. Повертає IP або null.
+ */
+suspend fun findStrip(ctx: Context, mac: String, name: String): String? {
+    if (!onWifi(ctx)) return null
+    val ip = localIpv4(ctx) ?: return null
+    if (mac.isBlank() && name.isBlank()) return null
+    val prefix = ip.substringBeforeLast('.')
+    val sem = Semaphore(48)
+    val result = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    coroutineScope {
+        (1..254).map { i ->
+            async(Dispatchers.IO) {
+                if (result.get() != null) return@async
+                sem.withPermit {
+                    if (result.get() != null) return@withPermit
+                    val h = "$prefix.$i"
+                    try {
+                        val info = WledClient(h).getInfo(900)
+                        val same = if (mac.isNotBlank() && info.mac.isNotBlank()) {
+                            info.mac.equals(mac, ignoreCase = true)
+                        } else {
+                            name.isNotBlank() && info.name == name
+                        }
+                        if (same) result.compareAndSet(null, h)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+    return result.get()
 }
