@@ -366,25 +366,22 @@ fun PickerSheet(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val filtered = remember(items, query) {
         if (query.isBlank()) items else items.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
-    ModalBottomSheet(
+    // Діалог замість нижньої панелі: панель перехоплювала жести прокручування списку
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        // Жести панелі перехоплювали прокручування списку: закривається тапом повз неї
-        sheetGesturesEnabled = false,
-        containerColor = LCard,
-        contentColor = LInk,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Column(
             Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.85f)
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding(),
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.82f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(LCard)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Text(title, color = LInk, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
