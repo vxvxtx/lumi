@@ -374,6 +374,8 @@ fun PickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        // Жести панелі перехоплювали прокручування списку: закривається тапом повз неї
+        sheetGesturesEnabled = false,
         containerColor = LCard,
         contentColor = LInk,
     ) {
