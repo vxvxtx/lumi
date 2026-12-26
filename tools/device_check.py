@@ -41,7 +41,7 @@ def tap_xy(x, y):
 
 
 def swipe(up=True):
-    a, b = (1400, 600) if up else (600, 1400)
+    a, b = (1500, 800) if up else (900, 1600)
     adb("shell", "input", "swipe", "540", str(a), "540", str(b), "400")
     time.sleep(0.8)
 
@@ -112,7 +112,9 @@ def type_into(placeholder, text):
         n = find(placeholder)
         if n and 150 < center(n)[1] < 2310:
             tap_xy(*center(n))
-            adb("shell", "input", "text", text)
+            for i in range(0, len(text), 12):
+                adb("shell", "input", "text", text[i:i + 12])
+                time.sleep(0.3)
             hide_kb()
             return
         swipe()
