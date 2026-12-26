@@ -41,7 +41,7 @@ def tap_xy(x, y):
 
 
 def swipe(up=True):
-    a, b = (1500, 600) if up else (600, 1500)
+    a, b = (1400, 600) if up else (600, 1400)
     adb("shell", "input", "swipe", "540", str(a), "540", str(b), "400")
     time.sleep(0.8)
 
@@ -101,14 +101,19 @@ def stop():
     adb("shell", "am", "force-stop", "com.lumi.strip")
 
 
+def hide_kb():
+    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "4")
+    time.sleep(1.5)
+
+
 def type_into(placeholder, text):
     for _ in range(9):
         n = find(placeholder)
         if n and 150 < center(n)[1] < 2310:
             tap_xy(*center(n))
             adb("shell", "input", "text", text)
-            adb("shell", "input", "keyevent", "111")
-            time.sleep(1.5)
+            hide_kb()
             return
         swipe()
     check(False, "нема поля: " + placeholder)
@@ -126,7 +131,7 @@ if n:
     tap_xy(*center(n))
     adb("shell", "input", "keyevent", "123")
     for _ in range(8): adb("shell", "input", "keyevent", "67")
-    adb("shell", "input", "text", "10.0.2.2:8099"); adb("shell", "input", "keyevent", "111"); time.sleep(1)
+    adb("shell", "input", "text", "10.0.2.2:8099"); hide_kb()
 tap("Підключитись"); wait(lambda: sees("Увімкнено"), "підключення по локальній мережі", 20)
 time.sleep(3); shot("02_main")
 check(http("/_test/log")["cfg"]["if"]["mqtt"]["rtn"], "увімкнено збереження стану на брокері")
