@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      device:
+        description: "Перевірити на емуляторі"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -47,8 +52,20 @@ jobs:
       - name: Build release APK
         run: gradle :app:assembleRelease -PversionName="${{ steps.ver.outputs.name }}" -PversionCode="${{ github.run_number }}" --no-daemon --stacktrace
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "Lumi-${{ steps.ver.outputs.name }}.apk"
+      # Новий ключ приходить із секрету LUMI_SIGNING. Android 9+ приймає його поверх старого
+      # завдяки історії підписів, тому додаток не треба перевстановлювати.
+      - name: Sign with the new key
+        env:
+          LUMI_SIGNING: ${{ secrets.LUMI_SIGNING }}
+        run: |
+          OUT="Lumi-${{ steps.ver.outputs.name }}.apk"
+          IN=app/build/outputs/apk/release/app-release.apk
+          if [ -z "$LUMI_SIGNING" ]; then
+            echo "::warning::Секрету LUMI_SIGNING немає: APK підписано старим ключем"
+            cp "$IN" "$OUT"
+          else
+            bash tools/sign.sh "$IN" "$OUT"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -61,3 +78,36 @@ jobs:
         with:
           files: Lumi-*.apk
           generate_release_notes: true
+
+  device:
+    if: github.event_name == 'workflow_dispatch' && inputs.device
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lumi-apk
+      - name: Fake strip and KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq mosquitto >/dev/null
+          sudo systemctl stop mosquitto || true
+          mosquitto -p 1884 -d
+          pip install -q paho-mqtt --break-system-packages
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash tools/device.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

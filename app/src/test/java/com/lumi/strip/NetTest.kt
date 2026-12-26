@@ -1,6 +1,5 @@
 package com.lumi.strip
 
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,39 +16,61 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 /** Клієнт проти маленького сервера, який поводиться як WLED. */
 class NetTest {
-    private lateinit var srv: HttpServer
+    private class Reply(val code: Int, val delayMs: Long, val body: () -> String)
+
+    private lateinit var srv: ServerSocket
+    private val replies = ConcurrentHashMap<String, Reply>()
     private val bodies = CopyOnWriteArrayList<String>()
-    private val host get() = "127.0.0.1:${srv.address.port}"
+    private val host get() = "127.0.0.1:${srv.localPort}"
     private val client get() = WledClient(host, listOf(Http.direct))
 
     private fun reply(path: String, code: Int = 200, delayMs: Long = 0, body: () -> String) {
-        srv.createContext(path) { ex ->
-            bodies.add(ex.requestBody.readBytes().toString(Charsets.UTF_8))
-            Thread.sleep(delayMs)
-            val b = body().toByteArray()
-            runCatching {
-                ex.sendResponseHeaders(code, b.size.toLong())
-                ex.responseBody.use { it.write(b) }
-            }
-        }
+        replies[path] = Reply(code, delayMs, body)
     }
 
     @Before
     fun up() {
-        srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        srv.executor = Executors.newCachedThreadPool()
-        srv.start()
+        srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (!srv.isClosed) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use {
+                            val r = it.getInputStream().bufferedReader()
+                            val path = r.readLine().split(' ')[1]
+                            var len = 0
+                            while (true) {
+                                val h = r.readLine()
+                                if (h.isNullOrEmpty()) break
+                                if (h.startsWith("Content-Length:", true)) len = h.substringAfter(':').trim().toInt()
+                            }
+                            val buf = CharArray(len)
+                            var n = 0
+                            while (n < len) n += r.read(buf, n, len - n)
+                            bodies.add(String(buf))
+                            val a = replies[path] ?: Reply(404, 0) { "" }
+                            Thread.sleep(a.delayMs)
+                            val b = a.body().toByteArray()
+                            it.getOutputStream().write("HTTP/1.1 ${a.code} X\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @After
-    fun down() = srv.stop(0)
+    fun down() = srv.close()
 
     @Test
     fun commandReturnsConfirmedState() = runBlocking {
