@@ -51,7 +51,7 @@ def tap(t, exact=True, tries=9):
         n = find(t, exact)
         if n:
             x, y = center(n)
-            if y < 2150:
+            if 150 < y < 2310:
                 tap_xy(x, y)
                 return True
         swipe()
@@ -101,11 +101,11 @@ def stop():
 def type_into(placeholder, text):
     for _ in range(9):
         n = find(placeholder)
-        if n and center(n)[1] < 2100:
+        if n and 150 < center(n)[1] < 2310:
             tap_xy(*center(n))
             adb("shell", "input", "text", text)
             adb("shell", "input", "keyevent", "111")
-            time.sleep(1)
+            time.sleep(1.5)
             return
         swipe()
     check(False, "нема поля: " + placeholder)
