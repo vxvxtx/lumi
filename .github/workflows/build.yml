@@ -33,6 +33,18 @@ jobs:
             echo "name=0.0.${GITHUB_RUN_NUMBER}-dev" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Test broker
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mosquitto >/dev/null
+          sudo systemctl stop mosquitto || true
+          printf 'listener 1884 0.0.0.0\nallow_anonymous true\n' > /tmp/m.conf
+          mosquitto -c /tmp/m.conf -d
+
+      - name: Unit tests
+        env:
+          MQTT_TEST_PORT: "1884"
+        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+
       - name: Build release APK
         run: gradle :app:assembleRelease -PversionName="${{ steps.ver.outputs.name }}" -PversionCode="${{ github.run_number }}" --no-daemon --stacktrace
 

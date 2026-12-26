@@ -353,3 +353,28 @@ fun SettingRow(title: String, subtitle: String? = null, onClick: (() -> Unit)? =
 
 @Composable
 fun HSpace(w: Int) = Spacer(Modifier.width(w.dp))
+
+@Composable
+fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = LInk, fontSize = 15.sp)
+            Text(subtitle, color = LMuted, fontSize = 12.sp)
+        }
+        androidx.compose.material3.Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabled,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedTrackColor = accent,
+                checkedThumbColor = LBg,
+                uncheckedTrackColor = LCard2,
+                uncheckedThumbColor = LMuted,
+                uncheckedBorderColor = LLine,
+            ),
+        )
+    }
+}

@@ -2,51 +2,56 @@ package com.lumi.strip
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class ReleaseInfo(val version: String, val notes: String, val apkUrl: String?, val apiAssetUrl: String? = null)
 
 object Updater {
+    private const val MAX_APK = 100L * 1024 * 1024
 
-    fun fetchLatest(repo: String, token: String = ""): ReleaseInfo {
-        val conn = URL("https://api.github.com/repos/${repo.trim()}/releases/latest")
-            .openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", "Lumi-App")
-            if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${token.trim()}")
-            val code = conn.responseCode
-            if (code == 401) throw IOException("токен недійсний")
-            if (code == 404) throw IOException(if (token.isBlank()) "релізів не знайдено (для приватного репозиторію потрібен токен)" else "релізів не знайдено")
-            if (code !in 200..299) throw IOException("GitHub відповів $code")
-            val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            val tag = o.optString("tag_name", "")
-            var apk: String? = null
-            var apiUrl: String? = null
-            val assets = o.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.optJSONObject(i) ?: continue
-                    if (a.optString("name").endsWith(".apk")) {
-                        apk = a.optString("browser_download_url")
-                        apiUrl = a.optString("url")
-                        break
-                    }
-                }
-            }
-            return ReleaseInfo(tag.removePrefix("v"), o.optString("body", "").trim(), apk, apiUrl)
-        } finally {
-            conn.disconnect()
+    suspend fun fetchLatest(repo: String, token: String = ""): ReleaseInfo {
+        Validate.repo(repo)?.let { throw IOException(it) }
+        val headers = buildMap {
+            put("Accept", "application/vnd.github+json")
+            put("User-Agent", "Lumi-App")
+            if (token.isNotBlank()) put("Authorization", "Bearer ${token.trim()}")
         }
+        val body = try {
+            Http.text("https://api.github.com/repos/${repo.trim()}/releases/latest", headers = headers, connectMs = 8000)
+        } catch (e: HttpCodeException) {
+            throw IOException(
+                when (e.code) {
+                    401 -> "токен недійсний"
+                    403, 429 -> "GitHub тимчасово обмежив запити, спробуй пізніше"
+                    404 -> if (token.isBlank()) "релізів не знайдено (для приватного репозиторію потрібен токен)" else "релізів не знайдено"
+                    else -> "GitHub відповів ${e.code}"
+                }
+            )
+        }
+        return parseRelease(JSONObject(body))
+    }
+
+    fun parseRelease(o: JSONObject): ReleaseInfo {
+        val assets = o.optJSONArray("assets")
+        val apk = (0 until (assets?.length() ?: 0)).mapNotNull { assets?.optJSONObject(it) }
+            .firstOrNull { it.optString("name").endsWith(".apk") }
+        return ReleaseInfo(
+            o.optString("tag_name", "").removePrefix("v"),
+            o.optString("body", "").trim(),
+            apk?.optString("browser_download_url"),
+            apk?.optString("url"),
+        )
     }
 
     fun isNewer(remote: String, local: String): Boolean {
@@ -55,8 +60,7 @@ object Updater {
 
         val a = parts(remote)
         val b = parts(local)
-        val n = maxOf(a.size, b.size)
-        for (i in 0 until n) {
+        for (i in 0 until maxOf(a.size, b.size)) {
             val x = a.getOrElse(i) { 0 }
             val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
@@ -64,54 +68,63 @@ object Updater {
         return false
     }
 
-    fun download(ctx: Context, rel: ReleaseInfo, token: String, onProgress: (Float) -> Unit): File {
+    /** Файл може прийти лише з GitHub, навіть після редіректу. */
+    fun trustedSource(url: String): Boolean = runCatching {
+        val u = URL(url)
+        val h = u.host.lowercase()
+        u.protocol == "https" && listOf("github.com", "githubusercontent.com").any { h == it || h.endsWith(".$it") }
+    }.getOrDefault(false)
+
+    suspend fun download(ctx: Context, rel: ReleaseInfo, token: String, onProgress: (Float) -> Unit): File {
         val dir = File(ctx.cacheDir, "updates")
         dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() }
         val out = File(dir, "lumi-update.apk")
         val priv = token.isNotBlank() && rel.apiAssetUrl != null
         var url = if (priv) rel.apiAssetUrl!! else rel.apkUrl ?: throw IOException("немає APK у релізі")
-        var first = true
-        var hops = 0
-        while (true) {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 10000
-                conn.readTimeout = 20000
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", "Lumi-App")
-                if (priv && first) {
-                    conn.setRequestProperty("Authorization", "Bearer ${token.trim()}")
-                    conn.setRequestProperty("Accept", "application/octet-stream")
+        for (hop in 0..5) {
+            if (!trustedSource(url)) throw IOException("файл не з GitHub")
+            // Токен отримує лише сам GitHub, а не сховище, на яке він перенаправляє
+            val headers = buildMap {
+                put("User-Agent", "Lumi-App")
+                if (priv && hop == 0) {
+                    put("Authorization", "Bearer ${token.trim()}")
+                    put("Accept", "application/octet-stream")
                 }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    // редірект на підписане сховище: токен туди не передаємо
-                    url = conn.getHeaderField("Location") ?: throw IOException("порожній редірект")
-                    first = false
-                    if (++hops > 5) throw IOException("забагато редіректів")
-                    continue
-                }
-                if (code !in 200..299) throw IOException("HTTP $code")
-                val total = conn.contentLengthLong
-                var done = 0L
-                conn.inputStream.use { input ->
-                    out.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            done += n
-                            if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
-                        }
-                    }
-                }
-                return out
-            } finally {
-                conn.disconnect()
             }
+            url = Http.download(url, out, headers, MAX_APK, onProgress) ?: return out
         }
+        throw IOException("забагато редіректів")
+    }
+
+    /** Новий APK має знати поточний ключ: або підписаний ним, або ключ замінено офіційно (з історією підписів). */
+    fun signerTrusted(installed: Set<String>, apkHistory: Set<String>): Boolean =
+        installed.isNotEmpty() && apkHistory.containsAll(installed)
+
+    /** null = файл справжній, інакше причина відмови. */
+    fun verify(ctx: Context, apk: File): String? {
+        val pm = ctx.packageManager
+
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val new = pm.getPackageArchiveInfo(apk.path, flags) ?: return "файл пошкоджений"
+        val cur = pm.getPackageInfo(ctx.packageName, flags)
+        if (new.packageName != ctx.packageName) return "це інший додаток"
+        if (PackageInfoCompat.getLongVersionCode(new) < PackageInfoCompat.getLongVersionCode(cur)) return "це старіша версія"
+        return if (signerTrusted(certs(cur, false), certs(new, true))) null else "підпис файлу не збігається з Lumi"
+    }
+
+    private fun certs(p: PackageInfo, history: Boolean): Set<String> {
+        val list = if (Build.VERSION.SDK_INT >= 28) {
+            val si = p.signingInfo ?: return emptySet()
+            if (history && !si.hasMultipleSigners()) si.signingCertificateHistory else si.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            p.signatures
+        }
+        return list.orEmpty().map { s ->
+            MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     /** false, якщо треба спершу дозволити встановлення з цього додатка. */

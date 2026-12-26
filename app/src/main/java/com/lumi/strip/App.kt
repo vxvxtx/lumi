@@ -15,17 +15,24 @@ sealed interface Screen {
     data object Main : Screen
     data object Settings : Screen
     data object Connect : Screen
+    data object Setup : Screen
     data class Web(val path: String, val title: String) : Screen
 }
 
 @Composable
 fun LumiApp(vm: LumiViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    var screen by remember { mutableStateOf<Screen>(if (ui.host.isEmpty()) Screen.Connect else Screen.Main) }
+    var screen by remember { mutableStateOf<Screen>(if (ui.host.isEmpty() && !ui.remoteReady) Screen.Connect else Screen.Main) }
     val accent by animateColorAsState(accentOf(ui.state.color), tween(400), label = "accent")
 
-    BackHandler(enabled = screen is Screen.Settings || (screen is Screen.Connect && ui.host.isNotEmpty())) {
-        screen = Screen.Main
+    val configured = ui.host.isNotEmpty() || ui.remoteReady
+    fun leaveSetup() {
+        vm.setupReset()
+        screen = if (configured) Screen.Main else Screen.Connect
+    }
+
+    BackHandler(enabled = screen is Screen.Settings || screen is Screen.Setup || (screen is Screen.Connect && configured)) {
+        if (screen is Screen.Setup) leaveSetup() else screen = Screen.Main
     }
 
     LumiTheme(accent) {
@@ -41,6 +48,7 @@ fun LumiApp(vm: LumiViewModel) {
                     accent = accent,
                     onSettings = { screen = Screen.Settings },
                     onConnect = { screen = Screen.Connect },
+                    onSetup = { screen = Screen.Setup },
                 )
 
                 Screen.Settings -> SettingsScreen(
@@ -49,6 +57,7 @@ fun LumiApp(vm: LumiViewModel) {
                     accent = accent,
                     onBack = { screen = Screen.Main },
                     onConnect = { screen = Screen.Connect },
+                    onSetup = { screen = Screen.Setup },
                     onWeb = { path, title -> screen = Screen.Web(path, title) },
                 )
 
@@ -56,10 +65,13 @@ fun LumiApp(vm: LumiViewModel) {
                     ui = ui,
                     vm = vm,
                     accent = accent,
-                    canClose = ui.host.isNotEmpty(),
+                    canClose = configured,
+                    onSetup = { screen = Screen.Setup },
                     onDone = { screen = Screen.Main },
                     onClose = { screen = Screen.Main },
                 )
+
+                Screen.Setup -> WifiSetupScreen(ui = ui, vm = vm, accent = accent, onClose = { leaveSetup() })
 
                 is Screen.Web -> WebPanel(
                     host = ui.host,

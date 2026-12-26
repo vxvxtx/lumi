@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,10 +40,13 @@ fun ConnectScreen(
     vm: LumiViewModel,
     accent: Color,
     canClose: Boolean,
+    onSetup: () -> Unit,
     onDone: () -> Unit,
     onClose: () -> Unit,
 ) {
     var manual by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var codeBad by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.startDiscovery() }
     DisposableEffect(Unit) { onDispose { vm.stopDiscovery() } }
@@ -64,7 +68,11 @@ fun ConnectScreen(
         if (ui.found.isEmpty()) {
             LumiCard {
                 Text(
-                    if (ui.scanning) "Зачекай кілька секунд" else "Нічого не знайдено. Спробуй ще раз або введи адресу вручну.",
+                    when {
+                        ui.scanning -> "Зачекай кілька секунд"
+                        ui.noWifi -> "Телефон не під'єднаний до Wi-Fi. Увімкни Wi-Fi і спробуй ще раз."
+                        else -> "Нічого не знайдено. Якщо стрічка в новому місці, спершу під'єднай її до Wi-Fi кнопкою нижче."
+                    },
                     color = LMuted,
                     fontSize = 14.sp,
                 )
@@ -91,20 +99,69 @@ fun ConnectScreen(
             }
         }
 
+        val scan = ui.scan
+        if (ui.scanning && scan != null && scan.total > 0) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { scan.done.toFloat() / scan.total },
+                modifier = Modifier.fillMaxWidth(),
+                color = accent,
+                trackColor = LCard2,
+            )
+            Text(
+                "Перевірено ${scan.done} із ${scan.total} адрес",
+                color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            )
+        }
+        if (!ui.scanning && scan?.partial == true && ui.found.isEmpty()) {
+            Text(
+                "Ця мережа більша за звичайну домашню, тому перевірено лише сусідні адреси. Якщо стрічки немає у списку, введи її адресу вручну.",
+                color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+            )
+        }
+
         Spacer(Modifier.height(12.dp))
         Row {
-            GhostButton("Шукати ще раз") { vm.startDiscovery() }
+            if (ui.scanning) GhostButton("Зупинити пошук") { vm.stopDiscovery() }
+            else GhostButton("Шукати ще раз") { vm.startDiscovery() }
+        }
+
+        SectionTitle("Стрічка в новому місці")
+        LumiCard {
+            Text(
+                "Якщо стрічка ще не знає цього Wi-Fi, Lumi під'єднає її до мережі за хвилину.",
+                color = LMuted, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton("Під'єднати стрічку до Wi-Fi", accent) { onSetup() }
+        }
+
+        SectionTitle("Код доступу")
+        LumiCard {
+            Text(
+                "Якщо на іншому телефоні Lumi вже налаштована, встав код звідти (Налаштування → Поділитися доступом).",
+                color = LMuted, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            LumiTextField(code, { code = it; codeBad = false }, accent, "lumi1.…", Modifier.fillMaxWidth())
+            if (codeBad) {
+                Text("Код не розпізнано. Скопіюй його повністю.", color = LBad, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton("Застосувати код", accent, enabled = code.isNotBlank()) {
+                if (vm.acceptShareCode(code)) onDone() else codeBad = true
+            }
         }
 
         SectionTitle("Вручну")
         LumiCard {
-            Text("IP-адреса стрічки, наприклад 192.168.1.113", color = LMuted, fontSize = 13.sp)
+            Text("IP-адреса стрічки, наприклад 192.168.1.50", color = LMuted, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             LumiTextField(
                 value = manual,
                 onValueChange = { manual = it },
                 accent = accent,
-                placeholder = "192.168.1.113",
+                placeholder = "192.168.1.50",
                 modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )

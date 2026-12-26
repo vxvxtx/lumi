@@ -1,18 +1,18 @@
 package com.lumi.strip
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.net.Inet4Address
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Пошук WLED через mDNS (_wled._tcp). */
 class NsdFinder(
@@ -94,76 +94,52 @@ class NsdFinder(
     }
 }
 
-fun localIpv4(ctx: Context): String? {
-    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val net = cm.activeNetwork ?: return null
-    val lp = cm.getLinkProperties(net) ?: return null
-    return lp.linkAddresses
-        .map { it.address }
-        .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-        ?.hostAddress
-}
+/** Що показати, поки триває перебір адрес. */
+data class ScanProgress(val done: Int, val total: Int, val partial: Boolean)
 
-/** Запасний варіант: перебір усіх адрес у підмережі /24 і запит /json/info. */
-suspend fun scanSubnet(ctx: Context, onFound: (name: String, host: String) -> Unit) {
-    val ip = localIpv4(ctx) ?: return
-    val prefix = ip.substringBeforeLast('.')
-    val sem = Semaphore(48)
+private const val PROBE_CONNECT_MS = 900
+private const val PROBE_READ_MS = 2500
+
+/** Запасний варіант, коли mDNS мовчить: питає /json/info в усіх сусідніх адрес. */
+suspend fun scanSubnets(
+    subnets: List<Subnet>,
+    onProgress: (ScanProgress) -> Unit = {},
+    probe: suspend (String) -> WledInfo = { WledClient(it).getInfo(PROBE_CONNECT_MS, PROBE_READ_MS) },
+    onFound: (WledInfo, String) -> Unit,
+) {
+    val plans = subnets.map { scanPlan(it.ip, it.prefix) }
+    val hosts = plans.flatMap { it.hosts }.distinct()
+    val partial = plans.any { it.partial }
+    val done = AtomicInteger(0)
+    onProgress(ScanProgress(0, hosts.size, partial))
+    val sem = Semaphore(40)
     coroutineScope {
-        (1..254).map { i ->
-            async(Dispatchers.IO) {
+        hosts.forEach { h ->
+            launch {
                 sem.withPermit {
-                    val h = "$prefix.$i"
                     try {
-                        val info = WledClient(h).getInfo(900)
-                        onFound(info.name, h)
+                        onFound(probe(h), h)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                     }
+                    onProgress(ScanProgress(done.incrementAndGet(), hosts.size, partial))
                 }
             }
-        }.awaitAll()
+        }
     }
 }
 
-/** Телефон зараз у Wi-Fi (а не на мобільному інтернеті). */
-fun onWifi(ctx: Context): Boolean {
-    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val net = cm.activeNetwork ?: return false
-    val caps = cm.getNetworkCapabilities(net) ?: return false
-    return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-}
+fun sameStrip(info: WledInfo, mac: String, name: String): Boolean =
+    if (mac.isNotBlank() && info.mac.isNotBlank()) info.mac.equals(mac, ignoreCase = true)
+    else name.isNotBlank() && info.name == name
 
-/**
- * Шукає свою стрічку в поточній Wi-Fi мережі: за MAC-адресою, а якщо її ще
- * не збережено, за ім'ям пристрою. Повертає IP або null.
- */
-suspend fun findStrip(ctx: Context, mac: String, name: String): String? {
-    if (!onWifi(ctx)) return null
-    val ip = localIpv4(ctx) ?: return null
+/** Шукає свою стрічку за MAC-адресою (або за назвою, якщо MAC ще невідомий) і зупиняється на першому збігу. */
+suspend fun findStrip(mac: String, name: String): String? {
     if (mac.isBlank() && name.isBlank()) return null
-    val prefix = ip.substringBeforeLast('.')
-    val sem = Semaphore(48)
-    val result = java.util.concurrent.atomic.AtomicReference<String?>(null)
-    coroutineScope {
-        (1..254).map { i ->
-            async(Dispatchers.IO) {
-                if (result.get() != null) return@async
-                sem.withPermit {
-                    if (result.get() != null) return@withPermit
-                    val h = "$prefix.$i"
-                    try {
-                        val info = WledClient(h).getInfo(900)
-                        val same = if (mac.isNotBlank() && info.mac.isNotBlank()) {
-                            info.mac.equals(mac, ignoreCase = true)
-                        } else {
-                            name.isNotBlank() && info.name == name
-                        }
-                        if (same) result.compareAndSet(null, h)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }.awaitAll()
-    }
-    return result.get()
+    val nets = LocalNet.subnets()
+    if (nets.isEmpty()) return null
+    return channelFlow {
+        scanSubnets(nets) { info, host -> if (sameStrip(info, mac, name)) trySend(host) }
+    }.firstOrNull()
 }

@@ -17,8 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +40,7 @@ fun SettingsScreen(
     accent: Color,
     onBack: () -> Unit,
     onConnect: () -> Unit,
+    onSetup: () -> Unit,
     onWeb: (path: String, title: String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -56,7 +55,10 @@ fun SettingsScreen(
     var mUser by remember { mutableStateOf(initCfg.user) }
     var mPass by remember { mutableStateOf(initCfg.pass) }
     var mTopic by remember { mutableStateOf(initCfg.topic) }
-    fun currentCfg() = MqttCfg(mHost.trim(), mPort.toIntOrNull() ?: 1883, mUser.trim(), mPass, mTopic.trim().trim('/'))
+    var mTls by remember { mutableStateOf(initCfg.tls) }
+    var shareDialog by remember { mutableStateOf(false) }
+    // Неправильний порт лишається неправильним, а не тихо стає 1883
+    fun currentCfg() = MqttCfg(mHost.trim(), mPort.toIntOrNull() ?: 0, mUser.trim(), mPass, mTopic.trim().trim('/'), mTls)
 
     Column(
         Modifier
@@ -73,6 +75,19 @@ fun SettingsScreen(
             SettingRow("Адреса", ui.host.ifBlank { "—" })
             SettingRow("Прошивка WLED", ui.info?.version ?: "—")
             SettingRow("Світлодіодів", ui.info?.ledCount?.toString() ?: "—")
+            SettingRow("Wi-Fi стрічки", "Під'єднати до нової мережі, попередню вона пам'ятатиме", onClick = onSetup)
+            SwitchRow(
+                title = "Не світити після подачі живлення",
+                subtitle = when {
+                    ui.bootBusy -> "Записую на стрічку…"
+                    ui.bootOff == null -> "Видно, коли телефон і стрічка в одній Wi-Fi мережі"
+                    ui.bootOff -> "Стрічка чекає, поки її увімкнуть у додатку"
+                    else -> "Зараз вмикається сама, щойно з'являється живлення"
+                },
+                checked = ui.bootOff == true,
+                enabled = ui.bootOff != null && !ui.bootBusy && !ui.remote,
+                accent = accent,
+            ) { vm.setBootOff(it) }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton("Змінити пристрій") { onConnect() }
@@ -82,25 +97,8 @@ fun SettingsScreen(
 
         SectionTitle("Захист")
         LumiCard {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("PIN-код на вхід", color = LInk, fontSize = 15.sp)
-                    Text("Запитує код після виходу з додатка", color = LMuted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = ui.hasPin,
-                    onCheckedChange = { on -> if (on) pinDialog = true else vm.setPin(null) },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = accent,
-                        checkedThumbColor = LBg,
-                        uncheckedTrackColor = LCard2,
-                        uncheckedThumbColor = LMuted,
-                        uncheckedBorderColor = LLine,
-                    ),
-                )
+            SwitchRow("PIN-код на вхід", "Запитує код після виходу з додатка", ui.hasPin, true, accent) { on ->
+                if (on) pinDialog = true else vm.setPin(null)
             }
             SettingRow(
                 "Токен GitHub",
@@ -116,7 +114,7 @@ fun SettingsScreen(
                 color = LInk, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp),
             )
             Text(
-                "Керуй стрічкою з мобільного інтернету через MQTT-брокер. Налаштування вводиш один раз, поки ти в домашній мережі. Пароль до брокера передається без шифрування, тому використовуй окремий токен.",
+                "Керуй стрічкою з мобільного інтернету через MQTT-брокер. Налаштування вводиш один раз, поки ти в домашній мережі. Порт вказуй звичайний (1883): він потрібен стрічці, бо шифрувати вона не вміє.",
                 color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 10.dp),
             )
             LumiTextField(mHost, { mHost = it }, accent, "Брокер, наприклад mqtt.flespi.io", Modifier.fillMaxWidth())
@@ -135,16 +133,27 @@ fun SettingsScreen(
                 mPass, { mPass = it }, accent, "Пароль (якщо є)", Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
             )
+            SwitchRow(
+                "Шифрувати з'єднання телефона", "TLS, порт $MQTT_TLS_PORT", mTls, true, accent,
+            ) { mTls = it }
+            val problem = if (mHost.isBlank()) null else currentCfg().problem()
+            if (problem != null) {
+                Text(problem, color = LBad, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton("Зберегти") { vm.saveMqtt(currentCfg()) }
                 PrimaryButton(
                     if (ui.mqttBusy) "Записую…" else "Записати на стрічку", accent,
-                    enabled = !ui.mqttBusy && currentCfg().ready,
+                    enabled = !ui.mqttBusy && currentCfg().problem() == null,
                 ) { vm.pushMqttToStrip(currentCfg()) }
             }
             if (ui.mqttInfo.isNotBlank()) {
                 Text(ui.mqttInfo, color = LMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+            }
+            if (ui.remoteReady) {
+                Spacer(Modifier.height(4.dp))
+                SettingRow("Поділитися доступом", "Код для Lumi на іншому телефоні", onClick = { shareDialog = true })
             }
         }
 
@@ -201,6 +210,30 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(32.dp).navigationBarsPadding())
+    }
+
+    if (shareDialog) {
+        AlertDialog(
+            onDismissRequest = { shareDialog = false },
+            containerColor = LCard,
+            title = { Text("Поділитися доступом", color = LInk) },
+            text = {
+                Text(
+                    "Хто має цей код, той керує стрічкою. Надсилай його лише тій людині, якій довіряєш, і видали повідомлення після налаштування.",
+                    color = LMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    shareDialog = false
+                    val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.shareCode())
+                    ctx.startActivity(Intent.createChooser(i, "Код доступу Lumi"))
+                }) { Text("Надіслати", color = accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { shareDialog = false }) { Text("Скасувати", color = LMuted) }
+            },
+        )
     }
 
     if (confirmReboot) {

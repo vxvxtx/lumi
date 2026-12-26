@@ -49,7 +49,11 @@ fun WebPanel(host: String, path: String, title: String, accent: Color, onBack: (
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     setBackgroundColor(0xFF0E0E10.toInt())
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        // Панель показує лише саму стрічку, сторонні посилання не відкриваємо
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?) =
+                            request?.url?.host != host.substringBefore(':')
+                    }
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress = newProgress

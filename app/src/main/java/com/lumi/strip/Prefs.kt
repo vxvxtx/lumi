@@ -4,6 +4,15 @@ import android.content.Context
 
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("lumi", Context.MODE_PRIVATE)
+    private val secret = SecureStore(ctx)
+
+    init {
+        // До 1.3 секрети лежали відкритим текстом: переносимо в захищене сховище і стираємо
+        for (k in listOf("token", "mqttUser", "mqttPass")) {
+            val old = sp.getString(k, null) ?: continue
+            if (old.isEmpty() || secret.put(k, old)) sp.edit().remove(k).apply()
+        }
+    }
 
     var host: String
         get() = sp.getString("host", "") ?: ""
@@ -44,9 +53,9 @@ class Prefs(ctx: Context) {
         }
 
     var token: String
-        get() = sp.getString("token", "") ?: ""
+        get() = secret.get("token")
         set(v) {
-            sp.edit().putString("token", v.trim()).apply()
+            secret.put("token", v.trim())
         }
 
     /** SHA-256 від PIN із сіллю; порожній рядок = PIN вимкнено. */
@@ -79,12 +88,17 @@ class Prefs(ctx: Context) {
         set(v) { sp.edit().putInt("mqttPort", v).apply() }
 
     var mqttUser: String
-        get() = sp.getString("mqttUser", "") ?: ""
-        set(v) { sp.edit().putString("mqttUser", v.trim()).apply() }
+        get() = secret.get("mqttUser")
+        set(v) { secret.put("mqttUser", v.trim()) }
 
     var mqttPass: String
-        get() = sp.getString("mqttPass", "") ?: ""
-        set(v) { sp.edit().putString("mqttPass", v).apply() }
+        get() = secret.get("mqttPass")
+        set(v) { secret.put("mqttPass", v) }
+
+    /** Шифрувати з'єднання додатка з брокером (порт 8883). */
+    var mqttTls: Boolean
+        get() = sp.getBoolean("mqttTls", true)
+        set(v) { sp.edit().putBoolean("mqttTls", v).apply() }
 
     var mqttTopic: String
         get() {
@@ -97,7 +111,7 @@ class Prefs(ctx: Context) {
         }
         set(v) { sp.edit().putString("mqttTopic", v.trim().trim('/')).apply() }
 
-    fun mqttCfg() = MqttCfg(mqttHost, mqttPort, mqttUser, mqttPass, mqttTopic)
+    fun mqttCfg() = MqttCfg(mqttHost, mqttPort, mqttUser, mqttPass, mqttTopic, mqttTls)
 
     fun saveNamed(key: String, list: List<Named>) {
         val arr = org.json.JSONArray()

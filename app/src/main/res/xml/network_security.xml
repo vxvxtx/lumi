@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Стрічка вміє лише HTTP, а Android не дозволяє задати тут діапазон локальних адрес.
+     Тому загальну межу «без шифрування лише в домашній мережі» тримає Http.checkAllowed. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">flespi.io</domain>
+    </domain-config>
+</network-security-config>

@@ -71,6 +71,7 @@ fun MainScreen(
     accent: Color,
     onSettings: () -> Unit,
     onConnect: () -> Unit,
+    onSetup: () -> Unit,
 ) {
     val st = ui.state
     var showFx by remember { mutableStateOf(false) }
@@ -95,14 +96,20 @@ fun MainScreen(
                         Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (ui.connected) LOk else LBad)
+                            .background(if (ui.connected) LOk else if (ui.offline) LBad else LMuted)
                     )
                     Text(
                         text = "  " + when {
                             ui.deviceName.isNotBlank() -> ui.deviceName
                             ui.host.isNotBlank() -> ui.host
                             else -> "не підключено"
-                        } + if (ui.remote) " · віддалено" else "",
+                        } + when {
+                            ui.remote && ui.connected -> " · віддалено"
+                            ui.remote && ui.stripOnline == false -> " · стрічка офлайн"
+                            ui.offline -> " · немає зв'язку"
+                            !ui.connected -> " · з'єднуюсь…"
+                            else -> ""
+                        },
                         color = LMuted,
                         fontSize = 13.sp,
                     )
@@ -137,33 +144,57 @@ fun MainScreen(
         }
 
         // Немає зв'язку
-        if (!ui.connected) {
+        if (ui.offline) {
+            val stripGone = ui.remote && ui.stripOnline == false
             Spacer(Modifier.height(16.dp))
             LumiCard {
-                Text("Немає зв'язку зі стрічкою", color = LInk, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "Перевір, що стрічка увімкнена, а телефон у тій самій Wi-Fi мережі.",
+                    if (stripGone) "Стрічка офлайн" else "Немає зв'язку зі стрічкою",
+                    color = LInk, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    when {
+                        stripGone -> "Інтернет на телефоні є, а стрічка не на зв'язку. Перевір, чи вона увімкнена і чи працює Wi-Fi там, де вона стоїть."
+                        ui.remote -> "Керування через інтернет зараз недоступне: ${ui.mqttStatus}."
+                        else -> "Перевір, що стрічка увімкнена, а телефон у тій самій Wi-Fi мережі."
+                    },
                     color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimaryButton("Повторити", accent) { vm.refresh(full = true) }
-                    GhostButton("Змінити пристрій") { onConnect() }
+                    PrimaryButton("Повторити", accent) { vm.reconnect() }
+                    GhostButton(if (stripGone) "Wi-Fi стрічки" else "Знайти стрічку") { if (stripGone) onSetup() else onConnect() }
                 }
             }
         }
 
         // Живлення
         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-            PowerButton(on = st.on, accent = accent) { vm.togglePower() }
+            PowerButton(on = st.on && !ui.offline, accent = accent) { vm.togglePower() }
         }
         Text(
-            text = if (st.on) "Увімкнено" else "Вимкнено",
+            text = if (ui.offline) "Немає зв'язку" else if (st.on) "Увімкнено" else "Вимкнено",
             color = LMuted,
             fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
+
+        val note = ui.notice
+        if (note != null) {
+            Text(
+                note,
+                color = LInk,
+                fontSize = 13.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(LCard2)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
 
         // Яскравість
         SectionTitle("Яскравість")
