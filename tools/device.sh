@@ -4,6 +4,8 @@ TOPIC=lumi-emu-$RANDOM
 python3 tools/fake_strip.py 8099 1884 $TOPIC > /tmp/strip.log 2>&1 &
 sleep 2
 APK=$(ls Lumi-*.apk | head -1)
+adb shell settings put global hide_error_dialogs 1
+sleep 30
 
 # Зміна ключа: оновлення поверх старого підпису має пройти, а повернення на старий ключ ні
 T=$(mktemp -d)
