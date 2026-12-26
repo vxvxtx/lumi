@@ -1,5 +1,5 @@
 """Проганяє Lumi на емуляторі проти імітації стрічки. Кадри складає в shots/."""
-import json, os, re, subprocess, sys, time, urllib.request
+import base64, json, os, re, subprocess, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 
 TOPIC = sys.argv[1]
@@ -62,6 +62,9 @@ def tap(t, exact=True, tries=9):
 def shot(name):
     os.makedirs("shots", exist_ok=True)
     open(f"shots/{name}.png", "wb").write(adb("exec-out", "screencap", "-p"))
+    from PIL import Image
+    Image.open(f"shots/{name}.png").convert("RGB").resize((432, 960)).save(f"shots/{name}.jpg", quality=70)
+    print(f"SHOT {name} " + base64.b64encode(open(f"shots/{name}.jpg", "rb").read()).decode(), flush=True)
 
 
 def http(p):
@@ -90,8 +93,8 @@ def sees(t):
 
 
 def launch():
-    adb("shell", "am", "start", "-W", "-n", "com.lumi.strip/.MainActivity")
-    time.sleep(3)
+    adb("shell", "am", "start", "-n", "com.lumi.strip/.MainActivity")
+    time.sleep(4)
 
 
 def stop():
@@ -141,7 +144,9 @@ first = texts()
 for _ in range(6): swipe()
 later = texts(); shot("04_effects_scrolled")
 check(any(t.startswith("Effect") for t in later) and later != first and "Effect 3" not in later, "список ефектів прокручується")
-for _ in range(6): swipe(False)
+for _ in range(25):
+    if "Effect 3" in texts(): break
+    swipe(False)
 check("Effect 3" in texts(), "і назад теж")
 tap("Effect 3"); wait(lambda: http("/_test/log")["state"]["seg"][0]["fx"] == 3, "ефект застосовано", 8)
 
@@ -167,8 +172,8 @@ wait(lambda: any("rb" in e["cmd"] for e in http("/_test/log")["log"]), "стрі
 wait(lambda: http("/_test/log")["state"]["on"] is False, "після перезавантаження не світиться", 10)
 
 # 6. Віддалений режим: код доступу на «іншому телефоні»
-import base64
 adb("shell", "pm", "clear", "com.lumi.strip")
+time.sleep(2)
 # емулятор бачить стрічку й локально, тому для цієї частини HTTP вимкнено на іншому порту
 code = "lumi1." + base64.urlsafe_b64encode(json.dumps({"h": "10.0.2.2", "p": 1884, "u": "", "s": "", "t": TOPIC, "e": False, "n": "WLED", "m": "aabbcc3726b0"}).encode()).decode().rstrip("=")
 launch(); type_into("lumi1.…", code); tap("Застосувати код")
@@ -187,6 +192,8 @@ subprocess.run("sudo pkill mosquitto", shell=True)
 wait(lambda: sees("немає зв'язку з брокером"), "зник брокер: зрозуміле пояснення", 60); shot("14_no_broker")
 
 crash = adb("logcat", "-d", "-b", "crash").decode("utf8", "ignore")
+anr = [l for l in adb("logcat", "-d").decode("utf8", "ignore").splitlines() if "ANR in" in l]
+check(not any("lumi" in l for l in anr), "без зависань"); print(anr[:5])
 check("com.lumi.strip" not in crash, "без падінь")
 if "com.lumi.strip" in crash: print(crash[-3000:])
 print("ПІДСУМОК:", "усе гаразд" if not fails else fails)

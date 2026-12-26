@@ -97,7 +97,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq mosquitto >/dev/null
           sudo systemctl stop mosquitto || true
           mosquitto -p 1884 -d
-          pip install -q paho-mqtt --break-system-packages
+          pip install -q paho-mqtt pillow --break-system-packages
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
