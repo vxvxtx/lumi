@@ -40,6 +40,8 @@ class WledClient(
                 return Http.text("http://$host$path", method, body, connectMs = connectMs, readMs = readMs, open = open)
             } catch (e: HttpCodeException) {
                 throw e
+            } catch (e: java.net.SocketTimeoutException) {
+                throw e // шлях є, але ніхто не відповів: інший шлях не допоможе
             } catch (e: IOException) {
                 last = e // наприклад, VPN забороняє прив'язку до Wi-Fi: пробуємо інший шлях
             }

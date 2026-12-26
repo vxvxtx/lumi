@@ -106,6 +106,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     private var mqtt: MqttLink? = null
     private var rediscovering = false
     private var lastRediscover = 0L
+    private var rediscoverGap = 45_000L
     private var refreshJob: Job? = null
     private var pollJob: Job? = null
     private var noticeJob: Job? = null
@@ -150,7 +151,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             val c = WledClient(_ui.value.host)
             val seq = commandSeq
             try {
-                val st = c.getState()
+                val st = c.getState(if (prefs.mqttCfg().ready) 2000 else 3500)
                 onLocalOk()
                 if (seq == commandSeq) accept(st)
             } catch (e: CancellationException) {
@@ -200,6 +201,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onLocalOk() {
         failures = 0
+        rediscoverGap = 45_000L
         if (_ui.value.remote) leaveRemote()
         _ui.update { it.copy(connected = true) }
     }
@@ -219,10 +221,12 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun rediscover() {
         val now = System.currentTimeMillis()
-        if (rediscovering || now - lastRediscover < 45_000) return
+        if (rediscovering || now - lastRediscover < rediscoverGap) return
         if (prefs.host.isEmpty()) return
         rediscovering = true
         lastRediscover = now
+        // Стрічка може бути в іншому місті: шукаємо поруч дедалі рідше, щоб не розряджати телефон
+        rediscoverGap = (rediscoverGap * 2).coerceAtMost(600_000L)
         viewModelScope.launch {
             try {
                 adopt(findStrip(prefs.mac, prefs.name))
@@ -290,6 +294,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onForeground() {
+        rediscoverGap = 45_000L
         val away = System.currentTimeMillis() - backgroundAt
         if (backgroundAt > 0 && _ui.value.hasPin && away > 30_000) {
             _ui.update { it.copy(locked = true) }
