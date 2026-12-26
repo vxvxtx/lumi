@@ -358,7 +358,7 @@ fun MainScreen(
             }
         }
 
-        Spacer(Modifier.height(32.dp).navigationBarsPadding())
+        Spacer(Modifier.navigationBarsPadding().height(32.dp))
     }
 
     if (editSwatch in swatches.indices) {

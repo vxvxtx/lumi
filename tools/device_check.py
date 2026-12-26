@@ -51,7 +51,7 @@ def tap(t, exact=True, tries=9):
         n = find(t, exact)
         if n:
             x, y = center(n)
-            if 150 < y < 2310:
+            if 150 < y < 2250:
                 tap_xy(x, y)
                 return True
         swipe()
@@ -110,7 +110,7 @@ def hide_kb():
 def type_into(placeholder, text):
     for _ in range(9):
         n = find(placeholder)
-        if n and 150 < center(n)[1] < 2310:
+        if n and 150 < center(n)[1] < 2250:
             tap_xy(*center(n))
             for i in range(0, len(text), 12):
                 adb("shell", "input", "text", text[i:i + 12])
@@ -140,7 +140,7 @@ check(http("/_test/log")["cfg"]["if"]["mqtt"]["rtn"], "увімкнено збе
 
 # 2. Команда локально
 size = adb("shell", "wm", "size").decode(); print(size.strip())
-p = find("Увімкнено"); px, py = center(p); PW = (px, py - int(py * 0.13))
+p = find("Увімкнено"); px, py = center(p); PW = (px, py - 310)
 tap_xy(*PW); wait(lambda: http("/_test/log")["state"]["on"] is False, "вимкнення дійшло по Wi-Fi", 8)
 wait(lambda: sees("Вимкнено"), "екран показує «Вимкнено»", 8)
 tap_xy(*PW); time.sleep(2)

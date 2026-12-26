@@ -88,7 +88,7 @@ fun WifiSetupScreen(ui: UiState, vm: LumiViewModel, accent: Color, onClose: () -
             }
         }
 
-        Spacer(Modifier.height(32.dp).navigationBarsPadding())
+        Spacer(Modifier.navigationBarsPadding().height(32.dp))
     }
 }
 

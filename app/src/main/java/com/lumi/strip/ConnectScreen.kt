@@ -180,6 +180,6 @@ fun ConnectScreen(
             Text(err, color = LBad, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, start = 4.dp))
         }
 
-        Spacer(Modifier.height(32.dp).navigationBarsPadding())
+        Spacer(Modifier.navigationBarsPadding().height(32.dp))
     }
 }
