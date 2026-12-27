@@ -61,7 +61,11 @@ jobs:
           OUT="Lumi-${{ steps.ver.outputs.name }}.apk"
           IN=app/build/outputs/apk/release/app-release.apk
           if [ -z "$LUMI_SIGNING" ]; then
-            echo "::warning::Секрету LUMI_SIGNING немає: APK підписано старим ключем"
+            if [ "${{ github.event_name }}" = "push" ]; then
+              echo "::error::Секрету LUMI_SIGNING немає: реліз без справжнього підпису не випускаємо"
+              exit 1
+            fi
+            echo "::warning::Секрету LUMI_SIGNING немає: APK лише для перевірки, оновленням він не стане"
             cp "$IN" "$OUT"
           else
             bash tools/sign.sh "$IN" "$OUT"

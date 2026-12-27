@@ -22,22 +22,15 @@ android {
     }
 
     // Один і той самий ключ для всіх збірок, щоб оновлення встановлювалися поверх старої версії
-    signingConfigs {
-        create("release") {
-            storeFile = file("lumi.jks")
-            storePassword = "lumi-app"
-            keyAlias = "lumi"
-            keyPassword = "lumi-app"
-        }
-    }
-
+    // Справжній підпис ставить CI (tools/sign.sh) ключем із секрету LUMI_SIGNING.
+    // Тут лише тимчасовий debug-ключ, щоб збірка працювала будь-де.
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
         }
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
