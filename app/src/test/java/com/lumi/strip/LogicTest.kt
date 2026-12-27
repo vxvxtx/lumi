@@ -136,6 +136,8 @@ class LogicTest {
         val same = mergeWifi(nets("home", "her"), "home", "newpass12")
         assertEquals(listOf("home", "her"), names(same))
         assertEquals("newpass12", same.getJSONObject(0).getString("psk"))
+        assertEquals("000000000000", same.getJSONObject(0).getString("bssid"))
+        assertFalse(same.getJSONObject(1).has("bssid"))
         assertFalse(mergeWifi(nets("home"), "her", "x").getJSONObject(0).has("psk"))
     }
 

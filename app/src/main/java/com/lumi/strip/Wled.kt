@@ -141,6 +141,8 @@ fun mergeWifi(existing: JSONArray?, ssid: String, pass: String): JSONArray {
     val fresh = JSONObject()
         .put("ssid", ssid)
         .put("psk", pass)
+        // WLED лишає стару прив'язку до конкретного роутера, якщо її не скинути явно
+        .put("bssid", "000000000000")
         .put("ip", JSONArray(listOf(0, 0, 0, 0)))
         .put("gw", JSONArray(listOf(0, 0, 0, 0)))
         .put("sn", JSONArray(listOf(255, 255, 255, 0)))

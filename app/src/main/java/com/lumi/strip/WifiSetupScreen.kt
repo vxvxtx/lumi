@@ -82,7 +82,7 @@ fun WifiSetupScreen(ui: UiState, vm: LumiViewModel, accent: Color, onClose: () -
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrimaryButton("Перевірити ще раз", accent) { vm.setupCheckAgain() }
-                        GhostButton("Спочатку") { vm.setupReset() }
+                        GhostButton("Назад") { vm.setupReset() }
                     }
                 }
             }
