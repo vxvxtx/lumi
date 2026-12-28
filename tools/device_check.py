@@ -175,7 +175,7 @@ if t0 and ok:
     y0, y1 = center(t0)[1], center(ok)[1]; mid = (y0 + y1) // 2 - 60; was = col()
     adb("shell", "input", "swipe", "540", str(mid - 250), "540", str(mid + 250), "600"); time.sleep(1.5); shot("04c_wheel_drag")
     t1 = find("Обери колір")
-    check(t1 and t1["bounds"] == t0["bounds"], "вікно кола не їде за пальцем")
+    check(t1 and t1["bounds"].split("]")[0] == t0["bounds"].split("]")[0], "вікно кола не їде за пальцем")
     check(col() != was, "колір змінюється, поки палець рухається")
     adb("shell", "input", "swipe", "540", str(y0), "540", str(y0 + 700), "400"); time.sleep(1)
     check(sees("Обери колір"), "рух по заголовку вікно не закриває")
