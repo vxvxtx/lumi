@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,11 +78,16 @@ fun WifiSetupScreen(ui: UiState, vm: LumiViewModel, accent: Color, onClose: () -
             SetupStep.FAILED -> {
                 Spacer(Modifier.height(20.dp))
                 LumiCard {
-                    Title("Поки не вийшло")
+                    Title("Стрічка не вийшла в мережу")
                     Hint(s.error.orEmpty())
                     Spacer(Modifier.height(14.dp))
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        PrimaryButton("Виправити через точку стрічки", accent) { vm.setupDiagnose() }
+                        Hint("Стань поруч зі стрічкою: Lumi спитає в неї, що сталося, і дасть ввести пароль ще раз.")
+                        Spacer(Modifier.height(14.dp))
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryButton("Перевірити ще раз", accent) { vm.setupCheckAgain() }
+                        GhostButton("Перевірити ще раз") { vm.setupCheckAgain() }
                         GhostButton("Назад") { vm.setupReset() }
                     }
                 }
@@ -123,9 +129,9 @@ private fun Intro(ui: UiState, vm: LumiViewModel, accent: Color, s: SetupState) 
     if (near) {
         SectionTitle("Стрічка вже поруч")
         LumiCard {
-            Hint("Вона на зв'язку, тож нову мережу можна додати одразу. Так зручно підготувати її до переїзду: назву й пароль введи вручну.")
+            Hint("Вона на зв'язку, тож мережі можна додавати й видаляти одразу. Так зручно підготувати її до переїзду: назву й пароль введи вручну.")
             Spacer(Modifier.height(12.dp))
-            PrimaryButton("Додати мережу", accent) { vm.setupDirect() }
+            PrimaryButton("Мережі стрічки", accent) { vm.setupDirect() }
         }
     }
 
@@ -150,9 +156,59 @@ private fun Intro(ui: UiState, vm: LumiViewModel, accent: Color, s: SetupState) 
 
 @Composable
 private fun Pick(vm: LumiViewModel, accent: Color, s: SetupState) {
-    var ssid by remember { mutableStateOf("") }
+    var ssid by remember { mutableStateOf(s.target) }
     var pass by remember { mutableStateOf("") }
     var show by remember { mutableStateOf(false) }
+
+    var forget by remember { mutableStateOf<String?>(null) }
+
+    if (s.reason != null) {
+        Spacer(Modifier.height(20.dp))
+        LumiCard {
+            Title("Чому не вийшло")
+            Hint(s.reason)
+        }
+    }
+
+    if (s.saved.isNotEmpty()) {
+        SectionTitle("Стрічка пам'ятає")
+        LumiCard {
+            s.saved.forEach { n ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(n, color = LInk, fontSize = 16.sp)
+                        if (n == s.current) Text("зараз у цій мережі", color = LMuted, fontSize = 13.sp)
+                    }
+                    // Поки пошук не закінчився, ще не знаємо, в якій мережі стрічка зараз
+                    if (s.saved.size > 1 && n != s.current && !s.searching && !s.deleting) {
+                        TextButton(onClick = { forget = n }) { Text("Видалити", color = LBad) }
+                    }
+                }
+            }
+            when {
+                s.deleting -> Hint("Видаляю…")
+                s.saved.size == 1 -> Hint("Єдину мережу видалити не можна: спершу додай іншу.")
+            }
+        }
+    }
+    forget?.let { n ->
+        AlertDialog(
+            onDismissRequest = { forget = null },
+            containerColor = LCard,
+            title = { Text("Видалити «$n»?", color = LInk) },
+            text = {
+                Text(
+                    "Стрічка забуде цю мережу та її пароль." +
+                        if (s.current == null) " Якщо вона зараз саме в ній, після перезапуску зв'язок зникне." else "",
+                    color = LMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { forget = null; vm.setupDelete(n) }) { Text("Так, видалити", color = LBad) }
+            },
+            dismissButton = { TextButton(onClick = { forget = null }) { Text("Скасувати", color = LMuted) } },
+        )
+    }
 
     SectionTitle(if (s.searching) "Шукаю мережі…" else "Мережі, які чує стрічка")
     if (s.networks.isEmpty()) {

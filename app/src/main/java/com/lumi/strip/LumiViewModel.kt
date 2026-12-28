@@ -761,33 +761,56 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
     /** Людина сама під'єдналася до WLED-AP у налаштуваннях телефона. */
     fun setupManualAp() = beginSetup { WledClient(WLED_AP_IP) }
 
-    fun setupViaAp(password: String) = beginSetup {
+    private var apPassword = "wled1234"
+
+    private suspend fun joinAp(): WledClient? {
         _setup.update { it.copy(step = SetupStep.JOINING) }
-        ap.join(password)?.let { WledClient(WLED_AP_IP, listOf(it)) }
+        return ap.join(apPassword)?.let { WledClient(WLED_AP_IP, listOf(it)) }
     }
 
-    private fun beginSetup(open: suspend () -> WledClient?) {
+    fun setupViaAp(password: String) {
+        apPassword = password
+        beginSetup { joinAp() }
+    }
+
+    /** Стрічка не вийшла в мережу: питаємо її саму через її точку, що сталося, і даємо виправити. */
+    fun setupDiagnose() {
+        val before = _setup.value
+        beginSetup(before) { joinAp() }
+    }
+
+    private fun beginSetup(failed: SetupState? = null, open: suspend () -> WledClient?) {
+        fun fail(why: String) {
+            _setup.value = failed?.copy(step = SetupStep.FAILED, error = why) ?: SetupState(error = why)
+        }
         setupJob?.cancel()
         _setup.value = SetupState(step = SetupStep.LOADING)
         setupJob = viewModelScope.launch {
             val c = open()
             if (c == null) {
-                _setup.value = SetupState(error = "Не вдалося під'єднатися до точки стрічки. Вона то з'являється, то зникає, тому спробуй ще раз.")
+                fail(
+                    if (failed == null) "Не вдалося під'єднатися до точки стрічки. Вона то з'являється, то зникає, тому спробуй ще раз."
+                    else "Точки стрічки не видно. Коли стрічка входить у мережу, точка зникає, тож натисни «Перевірити ще раз». " +
+                        "Якщо не допоможе, вимкни й увімкни її живлення."
+                )
                 return@launch
             }
             _setup.update { it.copy(step = SetupStep.LOADING) }
             val info = retry(4) { c.getInfo() }
             if (info == null) {
                 ap.release()
-                _setup.value = SetupState(error = "Під'єдналися, але стрічка не відповіла. Вимкни й увімкни її живлення та спробуй ще раз.")
+                fail("Під'єдналися, але стрічка не відповіла. Вимкни й увімкни її живлення та спробуй ще раз.")
                 return@launch
             }
             setupClient = c
             val known = retry(3) { c.getCfg() }?.optJSONObject("nw")?.optJSONArray("ins")
-            val saved = (0 until (known?.length() ?: 0)).mapNotNull { known?.optJSONObject(it)?.optString("ssid") }
-                .filter { it.isNotBlank() }
-            _setup.update { it.copy(step = SetupStep.PICK, info = info, saved = saved, searching = true) }
+            _setup.update {
+                it.copy(step = SetupStep.PICK, info = info, saved = savedWifi(known), searching = true, target = failed?.target.orEmpty())
+            }
             scanFromStrip(c)
+            if (failed != null) {
+                _setup.update { it.copy(reason = whyNotJoined(failed.target, it.networks, confirmed = true)) }
+            }
         }
     }
 
@@ -802,7 +825,10 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         for (i in 0 until 8) {
             val l = soft { c.getNetworks() }.orEmpty()
             if (l.isNotEmpty()) {
-                _setup.update { it.copy(networks = l) }
+                _setup.update { s ->
+                    val here = s.info?.bssid.orEmpty().lowercase()
+                    s.copy(networks = l, current = l.firstOrNull { here in it.bssids }?.ssid)
+                }
                 break
             }
             delay(1500)
@@ -818,6 +844,32 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
+    /** Стрічка забуває мережу. Останню не чіпаємо: інакше вона лишиться зовсім без зв'язку. */
+    fun setupDelete(ssid: String) {
+        val c = setupClient ?: return
+        val s = _setup.value
+        if (s.deleting || ssid == s.current || s.saved.size < 2) return
+        setupJob?.cancel()
+        _setup.update { it.copy(deleting = true, searching = false, error = null) }
+        setupJob = viewModelScope.launch {
+            val left = retry(3) {
+                val nw = c.getCfg().getJSONObject("nw").getJSONArray("ins")
+                if (ssid in savedWifi(nw)) {
+                    check(savedWifi(nw).size > 1)
+                    c.postCfg(JSONObject().put("nw", JSONObject().put("ins", dropWifi(nw, ssid))))
+                }
+                savedWifi(c.getCfg().getJSONObject("nw").getJSONArray("ins")).also { check(ssid !in it) }
+            }
+            _setup.update {
+                it.copy(
+                    deleting = false,
+                    saved = left ?: it.saved,
+                    error = if (left == null) "Не вдалося видалити мережу. Спробуй ще раз." else null,
+                )
+            }
+        }
+    }
+
     fun setupSave(ssid: String, pass: String) {
         val c = setupClient ?: return
         val err = Validate.ssid(ssid) ?: Validate.wifiPass(pass)
@@ -831,12 +883,13 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         setupJob?.cancel()
-        _setup.update { it.copy(step = SetupStep.SAVING, target = ssid, error = null) }
+        _setup.update { it.copy(step = SetupStep.SAVING, target = ssid, error = null, reason = null) }
         setupJob = viewModelScope.launch {
             val mac = _setup.value.info?.mac.orEmpty()
             val name = _setup.value.info?.name.orEmpty()
             val ok = retry(3) {
                 val known = c.getCfg().optJSONObject("nw")?.optJSONArray("ins")
+                if (wifiSlot(known, ssid, pass) < 0) return@retry false
                 val body = bootCfg(true).put("nw", JSONObject().put("ins", mergeWifi(known, ssid, pass)))
                 c.postCfg(body)
                 val now = c.getCfg().optJSONObject("nw")?.optJSONArray("ins")
@@ -844,7 +897,13 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
                 true
             }
             if (ok != true) {
-                _setup.update { it.copy(step = SetupStep.PICK, error = "Стрічка не зберегла мережу. Спробуй ще раз.") }
+                _setup.update {
+                    it.copy(
+                        step = SetupStep.PICK,
+                        error = if (ok == false) "Стрічка вже пам'ятає $WLED_MAX_WIFI мережі. Видали одну зі списку вгорі."
+                        else "Стрічка не зберегла мережу. Спробуй ще раз.",
+                    )
+                }
                 return@launch
             }
             if (mac.isNotBlank()) prefs.mac = mac
@@ -882,8 +941,7 @@ class LumiViewModel(app: Application) : AndroidViewModel(app) {
             _setup.update {
                 it.copy(
                     step = SetupStep.FAILED,
-                    error = "Стрічка не з'явилася в мережі «$ssid». Найчастіше причина в паролі. " +
-                        "Якщо телефон зараз в іншій мережі, під'єднай його до «$ssid» і перевір ще раз.",
+                    error = whyNotJoined(ssid, it.networks, confirmed = false),
                 )
             }
         }

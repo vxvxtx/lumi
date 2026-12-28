@@ -132,13 +132,42 @@ class LogicTest {
         assertEquals(listOf("home", "her"), names(mergeWifi(nets("home"), "her", "12345678")))
         assertEquals(listOf("her"), names(mergeWifi(nets(""), "her", "12345678")))
         assertEquals(listOf("her"), names(mergeWifi(null, "her", "12345678")))
-        assertEquals(listOf("a", "b", "her"), names(mergeWifi(nets("a", "b", "c"), "her", "12345678")))
+        assertEquals(-1, wifiSlot(nets("a", "b", "c"), "her", "12345678"))
+        assertEquals(1, wifiSlot(nets("a", "b", "c"), "b", ""))
         val same = mergeWifi(nets("home", "her"), "home", "newpass12")
         assertEquals(listOf("home", "her"), names(same))
         assertEquals("newpass12", same.getJSONObject(0).getString("psk"))
         assertEquals("000000000000", same.getJSONObject(0).getString("bssid"))
         assertFalse(same.getJSONObject(1).has("bssid"))
         assertFalse(mergeWifi(nets("home"), "her", "x").getJSONObject(0).has("psk"))
+    }
+
+    @Test
+    fun wifiDeleteKeepsOthersInPlace() {
+        val left = dropWifi(nets("old", "home"), "old")
+        assertEquals(listOf(WIFI_FREE, "home"), names(left))
+        assertEquals(listOf("home"), savedWifi(left))
+        assertEquals("000000000000", left.getJSONObject(0).getString("bssid"))
+        assertTrue(left.getJSONObject(0).getString("psk").length == 32)
+        assertFalse(left.getJSONObject(1).has("psk"))
+        // Вільне місце займає наступна мережа, але відкрита ні: там лишився б чужий пароль
+        val reused = JSONArray(listOf(JSONObject().put("ssid", WIFI_FREE).put("pskl", 32), nets("home").getJSONObject(0)))
+        assertEquals(0, wifiSlot(reused, "new", "12345678"))
+        assertEquals(2, wifiSlot(reused, "cafe", ""))
+    }
+
+    @Test
+    fun wifiCurrentAndReasons() {
+        val seen = parseNetworks(
+            JSONObject("""{"networks":[{"ssid":"H","rssi":-80,"bssid":"AA:01","enc":3},{"ssid":"H","rssi":-50,"bssid":"AA:02","enc":3},{"ssid":"far","rssi":-90,"bssid":"AA:03","enc":3}]}""")
+        )
+        assertEquals(listOf("H", "far"), seen.map { it.ssid })
+        assertEquals(setOf("aa:01", "aa:02"), seen[0].bssids)
+        assertEquals(-50, seen[0].rssi)
+        assertTrue("пароль" in whyNotJoined("H", seen, true))
+        assertTrue("слабкий" in whyNotJoined("far", seen, true))
+        assertTrue("не чує" in whyNotJoined("X", seen, true))
+        assertTrue("телефон" in whyNotJoined("H", seen, false))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.lumi.strip
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,14 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,10 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+
+private const val DOUBLE_TAP_MS = 400L
 
 private val defaultSwatches = listOf(
     Rgb(255, 147, 41),   // тепле світло
@@ -78,7 +80,7 @@ fun MainScreen(
     var showPal by remember { mutableStateOf(false) }
     var swatches by remember { mutableStateOf(vm.loadSwatches(defaultSwatches)) }
     var editSwatch by remember { mutableStateOf(-1) }
-    var colorBefore by remember { mutableStateOf(st.color) }
+    var lastTap by remember { mutableStateOf(-1 to 0L) }
 
     Column(
         Modifier
@@ -239,14 +241,25 @@ fun MainScreen(
                             .clip(CircleShape)
                             .background(rgbToColor(c))
                             .border(if (selected) 3.dp else 1.dp, if (selected) LInk else LLine, CircleShape)
+                            .semantics { contentDescription = "Колір #%02X%02X%02X".format(c.r, c.g, c.b) }
                             .clickable {
-                                colorBefore = st.color
-                                editSwatch = i
-                                vm.setColor(c)
+                                // Колір вмикаємо одразу, а не чекаємо, чи буде другий дотик
+                                val now = SystemClock.uptimeMillis()
+                                if (lastTap.first == i && now - lastTap.second < DOUBLE_TAP_MS) {
+                                    lastTap = -1 to 0L
+                                    editSwatch = i
+                                } else {
+                                    lastTap = i to now
+                                    vm.setColor(c)
+                                }
                             }
                     )
                 }
             }
+            Text(
+                "Торкнись двічі, щоб змінити колір у колі",
+                color = LMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp),
+            )
             Spacer(Modifier.height(14.dp))
             Text("Відтінок", color = LMuted, fontSize = 13.sp)
             GradientSlider(
@@ -373,7 +386,7 @@ fun MainScreen(
                 editSwatch = -1
             },
             onCancel = {
-                vm.setColor(colorBefore)
+                vm.setColor(swatches[idx])
                 editSwatch = -1
             },
         )
@@ -387,7 +400,6 @@ fun MainScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PickerSheet(
     title: String,

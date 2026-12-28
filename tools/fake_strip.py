@@ -13,6 +13,8 @@ cfg = {"id": {"name": "WLED"}, "def": {"on": True, "ps": 0, "bri": 128},
        "nw": {"ins": [{"ssid": "StarLink-TEST", "pskl": 8, "ip": [0, 0, 0, 0]}]},
        "if": {"mqtt": {"en": True, "broker": "x", "rtn": False}}}
 log, power, scans = [], True, 0
+BSSID = {"StarLink-TEST": "AA:00:00:00:00:01", "Home-24": "AA:00:00:00:00:02"}
+cur = "StarLink-TEST"
 cli = None
 
 
@@ -51,8 +53,14 @@ def command(j, src):
 
 
 def reboot():
+    global cur
     off()
     time.sleep(3)
+    home = next((n for n in cfg["nw"]["ins"] if n["ssid"] == "Home-24"), None)
+    if home and home.get("psk") == "badpass99":
+        return  # пароль не підійшов: у мережі стрічка не з'явиться
+    if home:
+        cur = "Home-24"
     on()
 
 
@@ -98,7 +106,7 @@ class H(BaseHTTPRequestHandler):
         if not power:
             return self.connection.close()
         if p == "/json/state": return self.out(state)
-        if p == "/json/info": return self.out({"name": cfg["id"]["name"], "ver": "16.0.1", "leds": {"count": 300}, "mac": "aabbcc3726b0"})
+        if p == "/json/info": return self.out({"name": cfg["id"]["name"], "ver": "16.0.1", "leds": {"count": 300}, "mac": "aabbcc3726b0", "wifi": {"bssid": BSSID[cur]}})
         if p == "/json/eff": return self.out(FX)
         if p == "/json/pal": return self.out(["Default", "Rainbow"])
         if p == "/presets.json": return self.out({"0": {}})
@@ -109,7 +117,7 @@ class H(BaseHTTPRequestHandler):
             return self.out(c)
         if p == "/json/net":
             scans += 1
-            nets = [] if scans < 3 else [{"ssid": "Home-24", "rssi": -55, "enc": 3}, {"ssid": "StarLink-TEST", "rssi": -70, "enc": 3}]
+            nets = [] if scans < 3 else [{"ssid": "Home-24", "rssi": -55, "enc": 3, "bssid": BSSID["Home-24"]}, {"ssid": "StarLink-TEST", "rssi": -70, "enc": 3, "bssid": BSSID["StarLink-TEST"]}]
             return self.out({"networks": nets})
         self.send_error(404)
 
@@ -119,7 +127,14 @@ class H(BaseHTTPRequestHandler):
             return self.connection.close()
         if self.path == "/json/cfg":
             log.append({"src": "cfg", "cmd": j})
+            new = j.get("nw", {}).pop("ins", None)
             merge(cfg, j)
+            for i, n in enumerate(new or []):  # як у WLED: за номером, порожні назву й пароль ігнорує
+                if i >= len(cfg["nw"]["ins"]):
+                    cfg["nw"]["ins"].append({"ssid": ""})
+                old = cfg["nw"]["ins"][i]
+                old.update({k: v for k, v in n.items() if k not in ("ssid", "psk", "bssid", "pskl") or (v and k != "pskl")})
+                old["pskl"] = len(old.get("psk", "x" * old.get("pskl", 0)))
             return self.out({"success": True})
         command(j, "http")
         self.out({"state": state, "info": {}} if j.get("v") else {"success": True})

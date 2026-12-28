@@ -157,6 +157,30 @@ for _ in range(25):
 check("Effect 3" in texts(), "і назад теж")
 tap("Effect 3"); wait(lambda: http("/_test/log")["state"]["seg"][0]["fx"] == 3, "ефект застосовано", 8)
 
+# 3а. Кольори: один дотик вмикає, два відкривають коло
+stop(); launch(); time.sleep(4)
+RED, GREEN = "Колір #FF2828", "Колір #3CDC5A"
+def swatch(d): return next((n for n in nodes() if n.get("content-desc") == d), None)
+for _ in range(6):
+    if swatch(RED) and 300 < center(swatch(RED))[1] < 2000: break
+    swipe()
+def col(): return http("/_test/log")["state"]["seg"][0]["col"][0]
+def double(d):
+    x, y = center(swatch(d)); adb("shell", f"input tap {x} {y} & sleep 0.15; input tap {x} {y}; wait"); time.sleep(1.5)
+tap_xy(*center(swatch(RED))); wait(lambda: col() == [255, 40, 40], "один дотик вмикає колір", 8)
+check(not sees("Обери колір"), "коло від одного дотику не відкривається"); shot("04a_color")
+time.sleep(1); double(GREEN); check(sees("Обери колір"), "два дотики відкривають коло"); shot("04b_wheel")
+t0 = find("Обери колір"); ok = find("Готово")
+if t0 and ok:
+    y0, y1 = center(t0)[1], center(ok)[1]; mid = (y0 + y1) // 2 - 60; was = col()
+    adb("shell", "input", "swipe", "540", str(mid - 250), "540", str(mid + 250), "600"); time.sleep(1.5); shot("04c_wheel_drag")
+    t1 = find("Обери колір")
+    check(t1 and t1["bounds"] == t0["bounds"], "вікно кола не їде за пальцем")
+    check(col() != was, "колір змінюється, поки палець рухається")
+    adb("shell", "input", "swipe", "540", str(y0), "540", str(y0 + 700), "400"); time.sleep(1)
+    check(sees("Обери колір"), "рух по заголовку вікно не закриває")
+    tap("Скасувати"); wait(lambda: col() == [60, 220, 90], "скасування повертає колір кружечка", 8)
+
 # 4. Налаштування: не світити після живлення
 stop(); launch(); time.sleep(4)
 g = next((n for n in nodes() if n.get("content-desc") == "Налаштування"), None); tap_xy(*center(g)); time.sleep(1)
@@ -169,13 +193,25 @@ time.sleep(1); shot("06_boot_off")
 
 # 5. Wi-Fi стрічки
 tap("Wi-Fi стрічки"); time.sleep(1); shot("07_wifi_intro")
-tap("Додати мережу"); wait(lambda: sees("Home-24"), "стрічка показала мережі", 30); shot("08_wifi_pick")
+tap("Мережі стрічки"); wait(lambda: sees("Home-24"), "стрічка показала мережі", 30); time.sleep(1); shot("08_wifi_pick")
+check(sees("Єдину мережу видалити не можна") and not find("Видалити"), "єдину мережу видалити не дає")
+tap("Home-24"); type_into("Пароль", "badpass99"); tap("Під'єднати")
+wait(lambda: sees("Стрічка не вийшла в мережу"), "неправильний пароль: видно невдачу", 150); shot("08a_failed")
+check(sees("не підійшов пароль"), "названо ймовірну причину")
+http("/_test/on"); tap("Назад")
+wait(lambda: find("Мережі стрічки"), "стрічка знову на зв'язку", 60)
+tap("Мережі стрічки"); wait(lambda: sees("зараз у цій мережі"), "видно, в якій мережі стрічка", 30); shot("08b_saved")
+check(len([1 for t in texts() if t == "Видалити"]) == 1, "поточну мережу видалити не дає")
+tap("Видалити"); shot("08c_confirm"); tap("Так, видалити")
+wait(lambda: [x["ssid"] for x in http("/_test/log")["cfg"]["nw"]["ins"]] == ["StarLink-TEST", "lumi-free"], "мережу видалено зі стрічки", 15)
+wait(lambda: sees("Єдину мережу"), "список оновився", 10)
+check("badpass99" not in json.dumps(http("/_test/log")["cfg"]), "старий пароль стерто")
 tap("Home-24"); type_into("Пароль", "secret123"); shot("09_wifi_filled")
-tap("Під'єднати"); time.sleep(3); shot("10_wifi_wait")
+n0 = len(http("/_test/log")["log"]); tap("Під'єднати"); time.sleep(3); shot("10_wifi_wait")
 wait(lambda: any(n.get("psk") == "secret123" and n["ssid"] == "Home-24" for n in http("/_test/log")["cfg"]["nw"]["ins"]), "мережу записано", 20)
 c = http("/_test/log")["cfg"]["nw"]["ins"]
 check([x["ssid"] for x in c] == ["StarLink-TEST", "Home-24"] and "psk" not in c[0], "попередня мережа лишилась")
-wait(lambda: any("rb" in e["cmd"] for e in http("/_test/log")["log"]), "стрічку перезавантажено", 10)
+wait(lambda: any("rb" in e["cmd"] for e in http("/_test/log")["log"][n0:]), "стрічку перезавантажено", 10)
 wait(lambda: http("/_test/log")["state"]["on"] is False, "після перезавантаження не світиться", 10)
 
 # 6. Віддалений режим: код доступу на «іншому телефоні»

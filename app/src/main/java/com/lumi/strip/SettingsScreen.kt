@@ -77,7 +77,7 @@ fun SettingsScreen(
             SettingRow("Адреса", ui.host.ifBlank { "—" })
             SettingRow("Прошивка WLED", ui.info?.version ?: "—")
             SettingRow("Світлодіодів", ui.info?.ledCount?.toString() ?: "—")
-            SettingRow("Wi-Fi стрічки", "Під'єднати до нової мережі, попередню вона пам'ятатиме", onClick = onSetup)
+            SettingRow("Wi-Fi стрічки", "Додати нову мережу або видалити стару", onClick = onSetup)
             SwitchRow(
                 title = "Не світити після подачі живлення",
                 subtitle = when {

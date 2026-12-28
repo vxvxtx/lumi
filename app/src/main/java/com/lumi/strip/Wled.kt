@@ -3,6 +3,7 @@ package com.lumi.strip
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.UUID
 
 data class Rgb(val r: Int, val g: Int, val b: Int)
 
@@ -19,7 +20,7 @@ data class WledState(
     val nlDurMin: Int = 60,
 )
 
-data class WledInfo(val name: String, val version: String, val ledCount: Int, val mac: String)
+data class WledInfo(val name: String, val version: String, val ledCount: Int, val mac: String, val bssid: String = "")
 
 data class Named(val id: Int, val name: String)
 
@@ -88,7 +89,8 @@ class WledClient(
     suspend fun setName(name: String) = postCfg(JSONObject().put("id", JSONObject().put("name", name)))
 }
 
-data class WifiSeen(val ssid: String, val rssi: Int, val open: Boolean)
+/** bssids: адреси всіх роутерів із цією назвою, за ними видно, в якій мережі стрічка зараз. */
+data class WifiSeen(val ssid: String, val rssi: Int, val open: Boolean, val bssids: Set<String> = emptySet())
 
 fun namedList(arr: JSONArray): List<Named> = (0 until arr.length()).map { Named(it, arr.optString(it, "")) }
 
@@ -99,6 +101,7 @@ fun parseInfo(o: JSONObject): WledInfo {
         version = o.optString("ver", "?"),
         ledCount = o.optJSONObject("leds")?.optInt("count", 0) ?: 0,
         mac = o.optString("mac", ""),
+        bssid = o.optJSONObject("wifi")?.optString("bssid", "").orEmpty(),
     )
 }
 
@@ -115,38 +118,76 @@ fun parsePresets(o: JSONObject): List<Named> {
 fun parseNetworks(o: JSONObject): List<WifiSeen> {
     val a = o.optJSONArray("networks") ?: return emptyList()
     return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-        .map { WifiSeen(it.optString("ssid", ""), it.optInt("rssi", -100), it.optInt("enc", 1) == 0) }
+        .map {
+            WifiSeen(
+                it.optString("ssid", ""), it.optInt("rssi", -100), it.optInt("enc", 1) == 0,
+                setOf(it.optString("bssid", "").lowercase()) - "",
+            )
+        }
         .filter { it.ssid.isNotBlank() }
+        .groupBy { it.ssid }
+        .map { (_, same) -> same.maxBy { it.rssi }.copy(bssids = same.flatMap { it.bssids }.toSet()) }
         .sortedByDescending { it.rssi }
-        .distinctBy { it.ssid }
 }
 
 const val WLED_MAX_WIFI = 3
+
+/**
+ * Назва звільненого запису. Прибрати запис зовсім не можна: WLED зсунув би паролі наступних мереж,
+ * а порожню назву в налаштуваннях він ігнорує.
+ */
+const val WIFI_FREE = "lumi-free"
+
+private fun JSONArray?.items(): List<JSONObject> =
+    (0 until (this?.length() ?: 0)).map { this!!.optJSONObject(it) ?: JSONObject() }
+
+private fun isFree(e: JSONObject) = e.optString("ssid").let { it.isBlank() || it == WIFI_FREE }
+
+/** Назви мереж, які стрічка справді пам'ятає. */
+fun savedWifi(existing: JSONArray?): List<String> =
+    existing.items().filterNot(::isFree).map { it.optString("ssid") }
+
+/** Місце для мережі або -1, якщо вільного немає. */
+fun wifiSlot(existing: JSONArray?, ssid: String, pass: String): Int {
+    val all = existing.items()
+    val same = all.indexOfFirst { it.optString("ssid") == ssid }
+    if (same >= 0) return same
+    // Старий пароль через налаштування не стерти, тому відкрита мережа туди не підійде
+    val free = all.indexOfFirst { isFree(it) && (pass.isNotEmpty() || it.optInt("pskl", 0) == 0) }
+    return if (free >= 0) free else if (all.size < WLED_MAX_WIFI) all.size else -1
+}
+
+/** Забуває мережу: запис лишається вільним, а пароль замінюється випадковим. */
+fun dropWifi(existing: JSONArray, ssid: String): JSONArray {
+    val out = JSONArray()
+    for (e in existing.items()) {
+        out.put(
+            if (e.optString("ssid") == ssid) wifiEntry(WIFI_FREE, UUID.randomUUID().toString().replace("-", ""))
+            else JSONObject(e.toString())
+        )
+    }
+    return out
+}
+
+private fun wifiEntry(ssid: String, pass: String) = JSONObject()
+    .put("ssid", ssid)
+    .put("psk", pass)
+    // WLED лишає стару прив'язку до конкретного роутера, якщо її не скинути явно
+    .put("bssid", "000000000000")
+    .put("ip", JSONArray(listOf(0, 0, 0, 0)))
+    .put("gw", JSONArray(listOf(0, 0, 0, 0)))
+    .put("sn", JSONArray(listOf(255, 255, 255, 0)))
 
 /**
  * Додає мережу до тих, які стрічка вже знає. Порядок наявних записів не можна міняти:
  * WLED зіставляє збережені паролі за номером запису і в налаштуваннях їх не віддає.
  */
 fun mergeWifi(existing: JSONArray?, ssid: String, pass: String): JSONArray {
+    val slot = wifiSlot(existing, ssid, pass)
+    require(slot >= 0) { "немає вільного місця" }
     val out = JSONArray()
-    val n = existing?.length() ?: 0
-    var slot = -1
-    for (i in 0 until n) {
-        val e = JSONObject(existing!!.getJSONObject(i).toString())
-        out.put(e)
-        if (e.optString("ssid") == ssid) slot = i
-    }
-    if (slot < 0) slot = (0 until n).firstOrNull { out.getJSONObject(it).optString("ssid").isBlank() }
-        ?: if (n < WLED_MAX_WIFI) n else WLED_MAX_WIFI - 1
-    val fresh = JSONObject()
-        .put("ssid", ssid)
-        .put("psk", pass)
-        // WLED лишає стару прив'язку до конкретного роутера, якщо її не скинути явно
-        .put("bssid", "000000000000")
-        .put("ip", JSONArray(listOf(0, 0, 0, 0)))
-        .put("gw", JSONArray(listOf(0, 0, 0, 0)))
-        .put("sn", JSONArray(listOf(255, 255, 255, 0)))
-    out.put(slot, fresh)
+    existing.items().forEach { out.put(JSONObject(it.toString())) }
+    out.put(slot, wifiEntry(ssid, pass))
     return out
 }
 
